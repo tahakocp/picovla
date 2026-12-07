@@ -41,6 +41,14 @@
         <button id="step">Step</button>
         <button id="scene">New scene</button>
       </div>
+      <label>action head
+        <select id="head">
+          <option value="l1">L1 (one shot)</option>
+          <option value="flow:1">flow, 1 step</option>
+          <option value="flow:5">flow, 5 steps</option>
+          <option value="flow:10">flow, 10 steps</option>
+        </select>
+      </label><br>
       <label><input type="checkbox" id="showplan" checked> show the predicted 8-step action chunk</label>
       <div id="status">loading model...</div>
     </div>

@@ -32,3 +32,4 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           N=8 npm run e2e
+          HEAD=flow:10 N=8 npm run e2e

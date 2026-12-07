@@ -1,5 +1,5 @@
 import { Env, render, MAX_STEPS, COLORS, DIRS } from "./sim.js";
-import { loadModel, predict, tokenize } from "./model.js";
+import { loadModel, loadFlow, predict, tokenize } from "./model.js";
 
 const $ = (id) => document.getElementById(id);
 const cv = $("view"), ctx = cv.getContext("2d");
@@ -57,17 +57,23 @@ function status(extra = "") {
   env.task = t;
   const ok = t && env.success();
   const tok = model ? tokenize(model.meta, $("text").value).filter((i) => i > 0).map((i) => model.meta.vocab[i]).join(" ") : "";
-  $("status").innerHTML = `step ${env.t}/${MAX_STEPS}   inference ${lastMs.toFixed(0)} ms\n` +
+  $("status").innerHTML = `step ${env.t}/${MAX_STEPS}   inference ${lastMs.toFixed(0)} ms (${$("head").selectedOptions[0].text})\n` +
     `model reads: ${tok.replace(/<unk>/g, "?")}\n` +
     (t ? `task: ${t.kind} ${t.color}${t.arg ? " " + t.arg : ""}  ${ok ? '<span class="ok">done</span>' : ""}` : "task: (no colour in this scene)") +
     (extra ? "\n" + extra : "");
   return ok;
 }
 
+// "l1" or "flow:<steps>"; flow draws fresh noise for every chunk
+function headOpts() {
+  const [head, steps] = $("head").value.split(":");
+  return head === "flow" ? { head, steps: Number(steps) } : {};
+}
+
 function stepOnce() {
   if (!plan.length || planAt >= EXEC) {
     const t0 = performance.now();
-    plan = predict(model, render(env, small), tokenize(model.meta, $("text").value), env.tip);
+    plan = predict(model, render(env, small), tokenize(model.meta, $("text").value), env.tip, headOpts());
     lastMs = performance.now() - t0;
     planAt = 0;
   }
@@ -92,6 +98,7 @@ $("step").onclick = () => { running = false; $("run").textContent = "Run"; stepO
 $("scene").onclick = () => { running = false; $("run").textContent = "Run"; newScene(); };
 $("text").oninput = () => { plan = []; status(); };
 $("showplan").onchange = draw;
+$("head").onchange = () => { plan = []; status(); };
 
 function chips() {
   const c = Object.keys(env.blocks);
@@ -109,6 +116,7 @@ newScene();
 chips();
 $("scene").addEventListener("click", chips);
 model = await loadModel("model");
+await loadFlow(model, "flow");
 $("text").value = `push the ${Object.keys(env.blocks)[0]} block left`;
 status("model loaded. Press Run.");
-window.__picovla = { get env() { return env; }, stepOnce, newScene, ready: true };
+window.__picovla = { get env() { return env; }, stepOnce, newScene, setHead: (v) => { $("head").value = v; plan = []; }, ready: true };

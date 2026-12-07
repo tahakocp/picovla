@@ -13,6 +13,8 @@ await page.goto(url);
 await page.waitForFunction(() => window.__picovla?.ready, { timeout: 30000 });
 
 const N = Number(process.env.N || 12);
+const HEAD = process.env.HEAD || "l1"; // l1, flow:1, flow:5, flow:10
+await page.evaluate((h) => window.__picovla.setHead(h), HEAD);
 let ok = 0, ms = [];
 for (let i = 0; i < N; i++) {
   const r = await page.evaluate(async (i) => {
@@ -31,6 +33,6 @@ for (let i = 0; i < N; i++) {
 }
 await browser.close();
 srv.close();
-console.log(`${ok}/${N} done, median inference ${ms.sort((a, b) => a - b)[ms.length >> 1]} ms`);
+console.log(`${HEAD}: ${ok}/${N} done, median inference ${ms.sort((a, b) => a - b)[ms.length >> 1]} ms`);
 if (errors.length) { console.error(errors); process.exit(1); }
 if (ok < N / 2) process.exit(1);
