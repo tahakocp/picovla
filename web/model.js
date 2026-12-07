@@ -1,7 +1,7 @@
 // The PicoVLA forward pass in plain JavaScript, no ML library.
 // Mirrors picovla/model.py; tests/test_parity.py compares the outputs.
 
-export async function loadModel(base, fetchFn = fetch) {
+async function loadTensors(base, fetchFn) {
   const meta = await (await fetchFn(base + ".json")).json();
   const buf = await (await fetchFn(base + ".bin")).arrayBuffer();
   const all = new Float32Array(buf);
@@ -10,7 +10,20 @@ export async function loadModel(base, fetchFn = fetch) {
     const n = t.shape.reduce((a, b) => a * b, 1);
     W[k] = all.subarray(t.offset, t.offset + n);
   }
+  return { meta, W };
+}
+
+export async function loadModel(base, fetchFn = fetch) {
+  const { meta, W } = await loadTensors(base, fetchFn);
   return { meta, W, d: meta.tensors["img_pos"].shape[1], layers: Object.keys(meta.tensors).filter((k) => /^blocks\.\d+\.ln1\.weight$/.test(k)).length };
+}
+
+// Adds the flow head (flow.* tensors only) to a loaded model; the backbone is shared.
+export async function loadFlow(model, base, fetchFn = fetch) {
+  const { W } = await loadTensors(base, fetchFn);
+  Object.assign(model.W, W);
+  model.hasFlow = true;
+  return model;
 }
 
 export function tokenize(meta, text) {
@@ -107,7 +120,8 @@ function block(W, p, x, T, d, heads, pad) {
 }
 
 // img: Uint8Array 64*64*3 (HWC), tok: int[max_len], state: [x, y] -> H actions [[ax, ay], ...]
-export function predict(model, img, tok, state, heads = 4) {
+// opts: { head: "l1" | "flow", steps, noise: Float32Array(H*2) }; flow needs loadFlow() first.
+export function predict(model, img, tok, state, opts = {}, heads = 4) {
   const { W, d, meta } = model;
   const H = meta.chunk, L = meta.max_len;
   let S = 64, x = new Float32Array(3 * S * S);
@@ -129,8 +143,49 @@ export function predict(model, img, tok, state, heads = 4) {
   for (let t = 0; t < L; t++) pad[P + t] = tok[t] === 0 ? 1 : 0;
   for (let l = 0; l < model.layers; l++) block(W, `blocks.${l}.`, seq, T, d, heads, pad);
   const q = layerNorm(seq.subarray((T - H) * d), H, d, W["ln.weight"], W["ln.bias"]);
-  const y = linear(q, H, d, W["head.weight"], W["head.bias"], 2);
+  const y = opts.head === "flow" ? flowSample(W, q, H, d, opts.steps ?? 10, opts.noise) : linear(q, H, d, W["head.weight"], W["head.bias"], 2);
   const out = [];
   for (let h = 0; h < H; h++) out.push([y[2 * h], y[2 * h + 1]]);
   return out;
+}
+
+// Box-Muller with a seeded LCG, so a run can be replayed; torch.randn is used in Python.
+export function gaussian(n, seed = Date.now()) {
+  let s = seed >>> 0;
+  const u = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) + 1) / 4294967297;
+  const z = new Float32Array(n);
+  for (let i = 0; i < n; i += 2) {
+    const r = Math.sqrt(-2 * Math.log(u())), a = 2 * Math.PI * u();
+    z[i] = r * Math.cos(a);
+    if (i + 1 < n) z[i + 1] = r * Math.sin(a);
+  }
+  return z;
+}
+
+// FlowHead.sample: Euler steps from noise (t=0) to actions (t=1). Only this MLP runs per step.
+function flowSample(W, q, H, d, steps, noise) {
+  const x = Float32Array.from(noise ?? gaussian(H * 2));
+  const hid = W["flow.mid.bias"].length, n = d + 2 + 16;
+  const inp = new Float32Array(H * n);
+  for (let h = 0; h < H; h++) inp.set(q.subarray(h * d, (h + 1) * d), h * n);
+  for (let i = 0; i < steps; i++) {
+    const t = i / steps;
+    for (let h = 0; h < H; h++) {
+      const o = h * n + d;
+      inp[o] = x[2 * h]; inp[o + 1] = x[2 * h + 1];
+      for (let k = 0; k < 8; k++) {
+        // same float32 rounding as torch: t * k first, then * pi
+        const f = Math.fround(Math.fround(Math.fround(t) * (k + 1)) * Math.fround(Math.PI));
+        inp[o + 2 + k] = Math.sin(f);
+        inp[o + 10 + k] = Math.cos(f);
+      }
+    }
+    const z = linear(inp, H, n, W["flow.inp.weight"], W["flow.inp.bias"], hid);
+    for (let j = 0; j < z.length; j++) z[j] = gelu(z[j]);
+    const z2 = linear(z, H, hid, W["flow.mid.weight"], W["flow.mid.bias"], hid);
+    for (let j = 0; j < z2.length; j++) z2[j] = gelu(z2[j]);
+    const v = linear(z2, H, hid, W["flow.out.weight"], W["flow.out.bias"], 2);
+    for (let j = 0; j < 2 * H; j++) x[j] += v[j] / steps;
+  }
+  return x;
 }

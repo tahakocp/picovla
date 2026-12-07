@@ -7,14 +7,22 @@ from .lang import VOCAB, MAX_LEN
 from .data import H
 
 
-def load_web(model, base="web/model"):
-    """Load the shipped web weights back into a PicoVLA (used by tests and evaluate)."""
+def read_web(base):
     meta = json.load(open(base + ".json"))
     flat = np.fromfile(base + ".bin", dtype="<f4")
     sd = {}
     for k, t in meta["tensors"].items():
         n = int(np.prod(t["shape"])) if t["shape"] else 1
         sd[k] = torch.from_numpy(flat[t["offset"]:t["offset"] + n].copy()).view(t["shape"])
+    return sd
+
+
+def load_web(model, base="web/model", flow=None):
+    """Load the shipped web weights back into a PicoVLA (used by tests and evaluate).
+    flow: base of a head-only export (web/flow); the L1 head is dropped then."""
+    sd = read_web(base)
+    if flow:
+        sd = {k: v for k, v in sd.items() if not k.startswith("head.")} | read_web(flow)
     model.load_state_dict(sd)
     return model
 
@@ -23,8 +31,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", default="checkpoints/picovla.pt")
     ap.add_argument("--out", default="web/model")
+    ap.add_argument("--only", default="", help="key prefix, e.g. flow. to ship just the head")
     a = ap.parse_args()
-    sd = torch.load(a.ckpt)
+    sd = {k: v for k, v in torch.load(a.ckpt).items() if k.startswith(a.only)}
     index, blobs, off = {}, [], 0
     for k, v in sd.items():
         arr = v.float().numpy().astype("<f4").ravel()

@@ -1,7 +1,7 @@
 // Reads cases from stdin, replays them with web/sim.js (and web/model.js), prints JSON.
 import { readFileSync } from "node:fs";
 import { Env, render } from "../web/sim.js";
-import { loadModel, predict, tokenize } from "../web/model.js";
+import { loadModel, loadFlow, predict, tokenize } from "../web/model.js";
 
 const input = JSON.parse(readFileSync(0, "utf8"));
 const out = { sim: [], model: [] };
@@ -13,8 +13,10 @@ for (const c of input.sim) {
 if (input.model) {
   const fileFetch = async (p) => ({ json: async () => JSON.parse(readFileSync(p, "utf8")), arrayBuffer: async () => { const b = readFileSync(p); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); } });
   const m = await loadModel(input.model.path, fileFetch);
+  if (input.model.flow) await loadFlow(m, input.model.flow, fileFetch);
   for (const c of input.model.cases) {
-    out.model.push({ tok: tokenize(m.meta, c.text), act: predict(m, Uint8Array.from(c.img), tokenize(m.meta, c.text), c.state) });
+    const opts = c.head === "flow" ? { head: "flow", steps: c.steps, noise: Float32Array.from(c.noise) } : {};
+    out.model.push({ tok: tokenize(m.meta, c.text), act: predict(m, Uint8Array.from(c.img), tokenize(m.meta, c.text), c.state, opts) });
   }
 }
 process.stdout.write(JSON.stringify(out));

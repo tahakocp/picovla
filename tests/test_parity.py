@@ -10,6 +10,7 @@ from picovla.expert import act
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL = os.path.join(ROOT, "web", "model")
+FLOW = os.path.join(ROOT, "web", "flow")
 
 
 def run_js(payload):
@@ -64,6 +65,29 @@ class ParityTest(unittest.TestCase):
             with torch.no_grad():
                 ref = m(torch.tensor(c["img"], dtype=torch.uint8).view(1, 64, 64, 3), torch.tensor([o["tok"]]),
                         torch.tensor([c["state"]])).numpy()[0]
+            np.testing.assert_allclose(np.array(o["act"]), ref, atol=2e-4)
+
+    @unittest.skipUnless(os.path.exists(FLOW + ".bin"), "export the flow head first")
+    def test_flow_head_matches_torch(self):
+        import torch
+        from picovla.model import PicoVLA
+        from picovla.lang import tokenize
+        from picovla.export import load_web
+        m = load_web(PicoVLA(head="flow"), MODEL, FLOW).eval()
+        rng = np.random.default_rng(7)
+        g = torch.Generator().manual_seed(3)
+        cases = []
+        for i, steps in enumerate([1, 5, 10, 10]):
+            e = Env.random(rng)
+            cases.append(dict(img=render(e).ravel().tolist(), text=["push the red block left", "touch blue", "move green next to yellow", "slide red up"][i],
+                              state=[float(v) for v in e.tip], head="flow", steps=steps,
+                              noise=torch.randn(8 * 2, generator=g).tolist()))
+        js = run_js({"sim": [], "model": {"path": os.path.relpath(MODEL, ROOT), "flow": os.path.relpath(FLOW, ROOT), "cases": cases}})["model"]
+        for c, o in zip(cases, js):
+            m.flow_steps = c["steps"]
+            with torch.no_grad():
+                ref = m(torch.tensor(c["img"], dtype=torch.uint8).view(1, 64, 64, 3), torch.tensor([tokenize(c["text"])]),
+                        torch.tensor([c["state"]]), torch.tensor(c["noise"]).view(1, 8, 2)).numpy()[0]
             np.testing.assert_allclose(np.array(o["act"]), ref, atol=2e-4)
 
 
