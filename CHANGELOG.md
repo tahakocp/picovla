@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 (2026-12-07)
+
+- Flow head in the browser: `web/model.js` samples the 8x2 chunk with the same 3-layer MLP and Euler steps as `FlowHead`; the backbone runs once. Demo has an L1 / flow 1, 5, 10 steps selector.
+- `export.py --only flow.` writes just the head (`web/flow.bin`, 0.4 MB); the backbone is shared with `web/model.bin`. `load_web(..., flow=)` loads the pair back into PyTorch.
+- Parity test for the flow head vs torch with fixed noise at 1, 5 and 10 steps. Largest difference over 40 scenes: 1.0e-6.
+- `scripts/bench_web.mjs`: median ms per chunk in node 24, L1 151.9, flow 1/5/10 steps 150.9/158.8/163.0. Headless Chrome: 157 / 153 / 162 / 161.
+- CI runs the browser e2e with both heads.
+
 ## 0.2.0 (2026-11-25)
 
 - Flow-matching action head (`--head flow`, `--flow-steps`): a 3-layer MLP that integrates a rectified flow over the 8x2 chunk; the transformer runs once per chunk. 1,005,890 parameters with the flow head.

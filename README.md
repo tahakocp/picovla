@@ -1,8 +1,8 @@
 # picovla
 
-A vision-language-action robot policy written from scratch in about 530 lines of PyTorch. It looks at a 64x64 picture, reads an English instruction and moves a two-link arm, with either an L1 or a flow-matching action head. It trains in 40 minutes on a CPU, and the same weights run in your browser in plain JavaScript.
+A vision-language-action robot policy written from scratch in about 530 lines of PyTorch. It looks at a 64x64 picture, reads an English instruction and moves a two-link arm, with either an L1 or a flow-matching action head. It trains in 40 minutes on a CPU, and the same weights, both heads, run in your browser in plain JavaScript.
 
-**[Try it in the browser](https://tahakocp.github.io/picovla/)** (3.6 MB, no install, nothing leaves the page)
+**[Try it in the browser](https://tahakocp.github.io/picovla/)** (4.0 MB, no install, nothing leaves the page; switch between the L1 and flow heads)
 
 ![four unseen scenes, one instruction each](docs/demo.gif)
 
@@ -44,9 +44,9 @@ Numbers come from `docs/eval.json`, produced by `python -m picovla.evaluate --ab
 | parameters | 902,210 (L1 head), 1,005,890 (flow head) |
 | demonstrations | 3,000 episodes, 96,552 frames, collected in 27 s |
 | training | 12,000 steps, batch 128, 2,388 s on an 8-vCPU Xeon cloud VM, no GPU |
-| browser | 147 ms median per forward pass in headless Chrome on the same VM, one pass per 4 steps |
+| browser | 157 ms median per chunk in headless Chrome on the same VM (L1), 161 ms with 10 flow steps; one chunk per 4 steps |
 | Python core | 532 non-blank, non-comment lines in `picovla/` (466 before the flow head) |
-| JS forward pass | 124 lines in `web/model.js`, no ML library |
+| JS forward pass | 170 lines in `web/model.js` with both heads, no ML library |
 
 ## Two action heads, same backbone
 
@@ -69,7 +69,20 @@ What I take from it:
 - Trained from scratch on a short budget, flow is behind: it learns slower than L1 here. I only had CPU time for 2,400 steps per head, so this says nothing about where it ends up after 12,000.
 - The expert is deterministic, so there is no multimodal action distribution for flow matching to model. The benefit pi0 reports comes from data with several valid ways to do a task, which this toy does not have.
 
-CPU per chunk is batch 1, one thread, median of 50 (`python scripts/bench_heads.py`). All rows are in `docs/heads.json`. The browser demo still runs the L1 head.
+CPU per chunk is batch 1, one thread, median of 50 (`python scripts/bench_heads.py`). All rows are in `docs/heads.json`.
+
+### In the browser (0.3)
+
+The demo has a head selector: L1, or flow with 1, 5 or 10 steps. The flow head ships as a separate 0.4 MB file (`web/flow.bin`, only the `flow.*` tensors) because its backbone is the L1 one, bit for bit. Each chunk draws fresh noise.
+
+Median ms per chunk for `web/model.js`, same 8-vCPU VM:
+
+| | L1 | flow 1 | flow 5 | flow 10 |
+|---|---|---|---|---|
+| node 24, `node scripts/bench_web.mjs 60` | 151.9 | 150.9 | 158.8 | 163.0 |
+| headless Chrome, `HEAD=... N=12 npm run e2e` | 157 | 153 | 162 | 161 |
+
+The backbone is ~150 ms of that in plain JS; 10 flow steps add about 11 ms. In PyTorch the same gap is 0.8 ms on 2.3, so the JS matmul loop, not the head, is what to speed up next.
 
 ## How it works
 
@@ -105,13 +118,13 @@ The trained L1 checkpoint is attached to the [v0.1.0 release](https://github.com
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -v     # 12 tests
+python -m unittest discover -s tests -v     # 13 tests
 N=24 npm run e2e                            # needs Chrome; drives the real page
 ```
 
 - The scripted expert solves at least 99% of 500 random scenes (100% of the 600 evaluation scenes).
 - `web/sim.js` matches `sim.py` exactly (block and tip positions compared with `==`) over 40 episodes of 60 steps, half random actions, half expert. The drawn elbow may differ by one pixel because `atan2` and `acos` can differ by one ulp between libm and V8; the test allows 4 pixels in 40 frames.
-- `web/model.js` matches the PyTorch forward pass within 2e-4 on four scenes, including an instruction with an unknown word.
+- `web/model.js` matches the PyTorch forward pass within 2e-4 on four scenes, including an instruction with an unknown word. The flow head is checked the same way at 1, 5 and 10 steps with the same noise fed to both; over 40 scenes the largest difference was 3.0e-6 (L1) and 1.0e-6 (flow).
 - The e2e test loads the page in headless Chrome and runs instructions through the UI. Last local run: 18/24 done.
 
 ## Limits
@@ -136,7 +149,8 @@ picovla is for reading the whole loop in an afternoon, not for controlling a rob
 
 ## Ideas for contributions
 
-- The flow head in the browser (web/model.js), and a from-scratch flow run for the full 12,000 steps.
+- A from-scratch flow run for the full 12,000 steps.
+- A faster JS backbone (WASM SIMD or WebGPU); the head is already cheap.
 - Demonstrations with two valid ways to do a task, where flow matching should beat L1.
 - A wrist-camera view or a second camera.
 - Swap the word embeddings for a small frozen text encoder and test phrasing it has never seen.
