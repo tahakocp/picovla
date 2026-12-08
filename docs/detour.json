@@ -1,0 +1,64 @@
+{
+ "setup": "detour task, 800 demo episodes (19,111 frames), batch 64, seed 0; 300 eval scenes (seed 20000); start spread on 100 scenes x 16 samples; CPU only, 8-vCPU cloud VM",
+ "expert": {
+  "success": 1.0,
+  "hit": 0.0,
+  "stall": 0.0,
+  "left_of_successes": 0.51
+ },
+ "l1, 2000 steps": {
+  "success": 0.9833,
+  "hit": 0.0133,
+  "stall": 0.0033,
+  "left_of_successes": 0.3051,
+  "start": {
+   "mean_abs_lateral": 0.4236,
+   "straight_on": 0.03,
+   "both_sides": 0.0
+  }
+ },
+ "flow 10 steps, 2000 steps": {
+  "success": 0.14,
+  "hit": 0.8467,
+  "stall": 0.0133,
+  "left_of_successes": 0.3571,
+  "start": {
+   "mean_abs_lateral": 0.1985,
+   "straight_on": 0.555,
+   "both_sides": 0.59
+  }
+ },
+ "flow 1 steps, 5000 steps": {
+  "success": 0.9867,
+  "hit": 0.0133,
+  "stall": 0.0,
+  "left_of_successes": 0.5304,
+  "start": {
+   "mean_abs_lateral": 0.3781,
+   "straight_on": 0.1694,
+   "both_sides": 0.0
+  }
+ },
+ "flow 5 steps, 5000 steps": {
+  "success": 0.9933,
+  "hit": 0.0033,
+  "stall": 0.0033,
+  "left_of_successes": 0.5268,
+  "start": {
+   "mean_abs_lateral": 0.3944,
+   "straight_on": 0.1138,
+   "both_sides": 0.07
+  }
+ },
+ "flow 10 steps, 5000 steps": {
+  "success": 0.9867,
+  "hit": 0.01,
+  "stall": 0.0033,
+  "left_of_successes": 0.5236,
+  "start": {
+   "mean_abs_lateral": 0.3957,
+   "straight_on": 0.1131,
+   "both_sides": 0.07
+  }
+ }
+}

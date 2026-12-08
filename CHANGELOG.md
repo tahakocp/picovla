@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Detour task (`picovla/detour.py`): the expert goes round an obstacle on a random side, so every scene has two right answers. Collects data, evaluates success / hit / stall and which side was taken, and measures how spread the sampled first chunks are.
+- On 300 unseen scenes: L1 (2,000 steps) 98.3% success, goes left 31%; flow (5,000 steps, 5 Euler steps) 99.3%, goes left 53%, expert 51%. Flow at 2,000 steps: 14.0%. L1 did not average the modes. Numbers in `docs/detour.json`.
+- `--hold-noise`: one flow noise draw per episode instead of per chunk.
+- CI smoke-trains a flow head on the detour task.
+
 ## 0.3.0 (2026-12-07)
 
 - Flow head in the browser: `web/model.js` samples the 8x2 chunk with the same 3-layer MLP and Euler steps as `FlowHead`; the backbone runs once. Demo has an L1 / flow 1, 5, 10 steps selector.

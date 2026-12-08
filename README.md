@@ -84,6 +84,30 @@ Median ms per chunk for `web/model.js`, same 8-vCPU VM:
 
 The backbone is ~150 ms of that in plain JS; 10 flow steps add about 11 ms. In PyTorch the same gap is 0.8 ms on 2.3, so the JS matmul loop, not the head, is what to speed up next.
 
+### Two right answers: the detour task
+
+The main tasks have one right action per scene, so they cannot show what flow matching is for. `picovla/detour.py` adds a task that has two. A goal block and an obstacle sit on one line with the fingertip; the instruction is "touch the <goal> block", and touching the obstacle counts as a failure. Each demonstration goes round the obstacle on a side picked by a coin flip. The textbook expectation: an L1 or MSE head averages "left" and "right" into "straight on" and hits the obstacle; flow matching samples one side.
+
+800 demonstrations (19,111 frames), one seed, 300 unseen scenes, CPU only. "Straight on" is the share of 16 sampled first chunks per scene (100 scenes) whose sideways motion is under 0.2; the expert's is about 0.46.
+
+| | training | success | hit obstacle | went left | straight on at start |
+|---|---|---|---|---|---|
+| expert | | 100% | 0% | 51% | |
+| L1 | 2,000 steps | 98.3% | 1.3% | 31% | 3% |
+| flow, 10 steps | 2,000 steps | 14.0% | 84.7% | 36% | 56% |
+| flow, 1 step | 5,000 steps | 98.7% | 1.3% | 53% | 17% |
+| flow, 5 steps | 5,000 steps | 99.3% | 0.3% | 53% | 11% |
+| flow, 10 steps | 5,000 steps | 98.7% | 1.0% | 52% | 11% |
+
+What I take from it:
+
+- L1 did not average the two modes. It picks a side for each scene, as a fixed function of the image, and goes round. That fits the loss: for a 50/50 split the L1 minimum is any point between the two answers, so nothing pulls the head to the middle. An MSE head would be a different story; I have not trained one.
+- Flow needs more steps. At 2,000 steps most of its samples still point at the obstacle; at 5,000 it ties L1 on success (one standard error is about 0.6 points at 300 scenes, so 98.3% vs 99.3% is not a clear win).
+- The real difference is which side. The expert goes left 51% of the time, flow 52-53%, L1 31% (about 3 points standard error). Flow learned the coin flip; L1 learned a rule that sends most scenes to the right.
+- Fresh noise for every chunk was not a problem here: at 5,000 steps 1% of episodes hit the obstacle, and in 93% of scenes none of the 16 sampled first chunks went clearly (more than 0.2) the other way. Holding one noise draw for the whole episode (`--hold-noise`) did not rescue the 2,000-step model (14.0%).
+
+L1 got 2,000 steps, flow 2,000 and 5,000; I did not rerun L1 longer because it was already at 98%. All rows are in `docs/detour.json`; `python -m picovla.detour --ckpt <.pt> --head flow` reproduces a row.
+
 ## How it works
 
 Read the files in this order.
@@ -151,7 +175,7 @@ picovla is for reading the whole loop in an afternoon, not for controlling a rob
 
 - A from-scratch flow run for the full 12,000 steps.
 - A faster JS backbone (WASM SIMD or WebGPU); the head is already cheap.
-- Demonstrations with two valid ways to do a task, where flow matching should beat L1.
+- An MSE head on the detour task, to see the mode averaging that L1 avoids.
 - A wrist-camera view or a second camera.
 - Swap the word embeddings for a small frozen text encoder and test phrasing it has never seen.
 - A 3D version on MuJoCo with the same file layout.
