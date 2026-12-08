@@ -106,10 +106,13 @@ def collect(n_episodes, seed=0, noise=0.1):
 
 
 @torch.no_grad()
-def rollout(model, envs, texts, execute=4, seed=0):
+def rollout(model, envs, texts, execute=4, seed=0, hold_noise=False):
+    """hold_noise: draw the flow noise once per episode instead of once per chunk,
+    so consecutive chunks come from the same draw and stay on one side."""
     tok = torch.tensor([tokenize(s) for s in texts])
     done = np.zeros(len(envs), bool)
     rng = np.random.default_rng(seed)
+    held = rng.standard_normal((len(envs), H, 2)).astype(np.float32)
     for t in range(STEPS):
         if t % execute == 0:
             live = np.flatnonzero(~done)
@@ -117,7 +120,8 @@ def rollout(model, envs, texts, execute=4, seed=0):
                 break
             img = torch.from_numpy(np.stack([render(envs[i]) for i in live]))
             st = torch.from_numpy(np.stack([envs[i].state() for i in live]))
-            noise = torch.from_numpy(rng.standard_normal((len(live), H, 2)).astype(np.float32))
+            z = held[live] if hold_noise else rng.standard_normal((len(live), H, 2)).astype(np.float32)
+            noise = torch.from_numpy(z)
             plan = dict(zip(live, model(img, tok[live], st, noise).numpy()))
         for i in np.flatnonzero(~done):
             done[i] = envs[i].step(plan[i][t % execute])
@@ -130,6 +134,20 @@ def summarize(envs):
     return {"success": out.count("success") / len(envs), "hit": out.count("hit") / len(envs),
             "stall": out.count("stall") / len(envs),
             "left_of_successes": float(np.mean([e.lat_max > 0 for e in ok])) if ok else float("nan")}
+
+
+@torch.no_grad()
+def spread(model, envs, texts, k=16, seed=0):
+    """Sample k chunks at the start of each episode and measure the sideways part of the
+    first 4 actions. The expert's is about 0.46 either way; 0 means straight at the obstacle."""
+    g = torch.Generator().manual_seed(seed)
+    img = torch.from_numpy(np.stack([render(e) for e in envs])).repeat_interleave(k, 0)
+    tok = torch.tensor([tokenize(s) for s in texts]).repeat_interleave(k, 0)
+    st = torch.from_numpy(np.stack([e.state() for e in envs])).repeat_interleave(k, 0)
+    a = model(img, tok, st, torch.randn(len(img), H, 2, generator=g)).numpy().reshape(len(envs), k, H, 2)
+    lat = np.stack([a[i, :, :4].mean(1) @ np.asarray(e.frame()[2]) for i, e in enumerate(envs)])
+    return {"mean_abs_lateral": float(np.abs(lat).mean()), "straight_on": float(np.mean(np.abs(lat) < 0.2)),
+            "both_sides": float(np.mean([(r > 0.2).any() and (r < -0.2).any() for r in lat]))}
 
 
 def scenes(n, seed=20_000):
@@ -146,6 +164,7 @@ def main():
     ap.add_argument("--flow-steps", type=int, default=10)
     ap.add_argument("--n", type=int, default=300)
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--hold-noise", action="store_true", help="one noise draw per episode (flow head)")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     if a.collect:
@@ -166,7 +185,10 @@ def main():
         model.load_state_dict(torch.load(a.ckpt))
         model.eval()
         envs = scenes(a.n)
-        res[a.head if a.head == "l1" else f"flow{a.flow_steps}"] = rollout(model, envs, texts(envs))
+        name = "l1" if a.head == "l1" else f"flow{a.flow_steps}" + ("-held" if a.hold_noise else "")
+        res[name] = rollout(model, envs, texts(envs), hold_noise=a.hold_noise)
+        envs = scenes(100)
+        res[name + "/start"] = spread(model, envs, texts(envs))
     print(json.dumps(res, indent=1))
 
 

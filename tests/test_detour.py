@@ -40,6 +40,21 @@ class DetourTest(unittest.TestCase):
         self.assertEqual(d["act"].shape, (n, H, 2))
         self.assertTrue(np.all(np.abs(d["act"]) <= 1.0 + 1e-6))
 
+    def test_spread_of_a_one_sided_policy(self):
+        import torch
+        from picovla.detour import spread
+        envs = scenes(5, seed=8)
+
+        class Left(torch.nn.Module):   # always the expert's left move, whatever the noise
+            def forward(self, img, tok, st, noise):
+                a = torch.tensor([expert(e, 1.0) for e in envs], dtype=torch.float32)
+                return a.repeat_interleave(len(img) // len(envs), 0)[:, None].expand(-1, H, -1)
+
+        r = spread(Left(), envs, ["touch the red block"] * 5, k=4)
+        self.assertEqual(r["both_sides"], 0.0)
+        self.assertEqual(r["straight_on"], 0.0)
+        self.assertGreater(r["mean_abs_lateral"], 0.4)
+
 
 if __name__ == "__main__":
     unittest.main()
