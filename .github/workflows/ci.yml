@@ -27,6 +27,9 @@ jobs:
           python -m picovla.evaluate --ckpt /tmp/m.pt --n 5
           python -m picovla.train --data /tmp/d.npz --steps 60 --batch 16 --head flow --out /tmp/f.pt
           python -m picovla.evaluate --ckpt /tmp/f.pt --head flow --n 5
+          python -m picovla.detour --collect 20 --out /tmp/dt.npz
+          python -m picovla.train --data /tmp/dt.npz --steps 30 --batch 16 --head flow --out /tmp/dt.pt
+          python -m picovla.detour --ckpt /tmp/dt.pt --head flow --n 5
       - name: browser demo in headless Chrome
         if: matrix.python == '3.13'
         run: |
