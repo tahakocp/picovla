@@ -17,6 +17,17 @@
    "both_sides": 0.0
   }
  },
+ "l1, 5000 steps": {
+  "success": 0.96,
+  "hit": 0.04,
+  "stall": 0.0,
+  "left_of_successes": 0.4757,
+  "start": {
+   "mean_abs_lateral": 0.4086,
+   "straight_on": 0.07,
+   "both_sides": 0.0
+  }
+ },
  "flow 10 steps, 2000 steps": {
   "success": 0.14,
   "hit": 0.8467,

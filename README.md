@@ -99,6 +99,7 @@ The main tasks have one right action per scene, so they cannot show what flow ma
 |---|---|---|---|---|---|
 | expert | | 100% | 0% | 51% | |
 | L1 | 2,000 steps | 98.3% | 1.3% | 31% | 3% |
+| L1 | 5,000 steps | 96.0% | 4.0% | 48% | 7% |
 | flow, 10 steps | 2,000 steps | 14.0% | 84.7% | 36% | 56% |
 | flow, 1 step | 5,000 steps | 98.7% | 1.3% | 53% | 17% |
 | flow, 5 steps | 5,000 steps | 99.3% | 0.3% | 53% | 11% |
@@ -107,11 +108,11 @@ The main tasks have one right action per scene, so they cannot show what flow ma
 What I take from it:
 
 - L1 did not average the two modes. It picks a side for each scene, as a fixed function of the image, and goes round. That fits the loss: for a 50/50 split the L1 minimum is any point between the two answers, so nothing pulls the head to the middle. An MSE head would be a different story; I have not trained one.
-- Flow needs more steps. At 2,000 steps most of its samples still point at the obstacle; at 5,000 it ties L1 on success (one standard error is about 0.6 points at 300 scenes, so 98.3% vs 99.3% is not a clear win).
-- The real difference is which side. The expert goes left 51% of the time, flow 52-53%, L1 31% (about 3 points standard error). Flow learned the coin flip; L1 learned a rule that sends most scenes to the right.
+- Flow needs more steps. At 2,000 steps most of its samples still point at the obstacle; at 5,000 it is at 98.7-99.3%, against 98.3% (2,000 steps) and 96.0% (5,000 steps) for L1. One seed per row, and one standard error is 0.5 to 1.1 points at 300 scenes, so the success gap is small.
+- The side split at 2,000 steps (L1 31% left, flow 52-53%, expert 51%) was mostly undertraining: with the same 5,000 steps L1 goes left 48%. What does not change is how the side is chosen. L1 picks it as a fixed function of the image (the head is deterministic); flow samples it. At 5,000 steps L1 also hit the obstacle more often, 12 of 300 episodes against 1 to 4 for flow.
 - Fresh noise for every chunk was not a problem here: at 5,000 steps 1% of episodes hit the obstacle, and in 93% of scenes none of the 16 sampled first chunks went clearly (more than 0.2) the other way. Holding one noise draw for the whole episode (`--hold-noise`) did not rescue the 2,000-step model (14.0%).
 
-L1 got 2,000 steps, flow 2,000 and 5,000; I did not rerun L1 longer because it was already at 98%. All rows are in `docs/detour.json`; `python -m picovla.detour --ckpt <.pt> --head flow` reproduces a row.
+Both heads have a 2,000-step and a 5,000-step row (new in 0.4: L1 at 5,000). All rows are in `docs/detour.json`; `python -m picovla.detour --ckpt <.pt> --head flow` reproduces a row.
 
 ## How it works
 
