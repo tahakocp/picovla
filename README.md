@@ -60,13 +60,18 @@ Success on the same 200 unseen scenes per task as above:
 | flow, 10 steps | L1 backbone frozen, 1,500 head-only steps (102 s) | 79.2% | 76.7% | 55.5% | 3.05 ms |
 | flow, 5 steps | same weights | 80.8% | 75.8% | 50.5% | 2.67 ms |
 | flow, 1 step | same weights | 81.0% | 80.2% | 62.0% | 2.41 ms |
+| flow, 1 step | from scratch, 12,000 steps (2,750 s) | 79.8% | 80.3% | 64.5% | 2.41 ms |
+| flow, 5 steps | same weights | 75.5% | 72.3% | 49.5% | 2.67 ms |
+| flow, 10 steps | same weights | 72.8% | 71.2% | 49.0% | 3.05 ms |
 | L1 | from scratch, 2,400 steps | 20.3% | 30.0% | 13.0% | |
 | flow, 10 steps | from scratch, 2,400 steps | 9.2% | 11.8% | 1.0% | |
 
 What I take from it:
 
 - On a trained backbone the flow head is at least as good as L1. The 1-step row is the best, but with 200 scenes per task one standard error is about 3 points per task, so only the "next to" gain (50% to 62%) is clearly more than noise.
-- Trained from scratch on a short budget, flow is behind: it learns slower than L1 here. I only had CPU time for 2,400 steps per head, so this says nothing about where it ends up after 12,000.
+- Trained from scratch on a short budget, flow is behind: it learns slower than L1 here (2,400 steps: 9.2% vs 20.3%).
+- With the full 12,000 steps from scratch (new in 0.4), flow with 1 Euler step matches L1 on trained phrasing (79.8% vs 78.8%) and is ahead on unseen phrasing (80.3% vs 75.5%) and "next to" (64.5% vs 50.0%). More Euler steps make it worse: 5 steps 72.3%, 10 steps 71.2% on unseen phrasing, below L1. At time 0 the noise says nothing about the target, so one Euler step returns roughly the mean action for the scene, which is what an MSE head would predict and is the right answer when the expert is deterministic. My guess is that the extra steps only add sampling spread the task cannot use. One seed per row.
+- The from-scratch flow head is not better than the shipped one (frozen L1 backbone, 1 step: 81.0% / 80.2% / 62.0%), so the browser keeps the 0.3 weights.
 - The expert is deterministic, so there is no multimodal action distribution for flow matching to model. The benefit pi0 reports comes from data with several valid ways to do a task, which this toy does not have.
 
 CPU per chunk is batch 1, one thread, median of 50 (`python scripts/bench_heads.py`). All rows are in `docs/heads.json`.

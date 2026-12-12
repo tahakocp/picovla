@@ -83,5 +83,53 @@
   "toward/swapped-followed": 0.01,
   "all/train": 0.09166666666666667,
   "all/heldout": 0.11833333333333335
+ },
+ "flow_scratch_12000_1_step": {
+  "touch/train": 0.995,
+  "touch/heldout": 0.995,
+  "touch/wrong-colour": 0.265,
+  "touch/swapped-followed": 1.0,
+  "push/train": 0.84,
+  "push/heldout": 0.77,
+  "push/wrong-colour": 0.025,
+  "push/swapped-followed": 0.795,
+  "toward/train": 0.56,
+  "toward/heldout": 0.645,
+  "toward/wrong-colour": 0.03,
+  "toward/swapped-followed": 0.56,
+  "all/train": 0.7983333333333333,
+  "all/heldout": 0.8033333333333333
+ },
+ "flow_scratch_12000_5_steps": {
+  "touch/train": 1.0,
+  "touch/heldout": 0.995,
+  "touch/wrong-colour": 0.32,
+  "touch/swapped-followed": 1.0,
+  "push/train": 0.725,
+  "push/heldout": 0.68,
+  "push/wrong-colour": 0.03,
+  "push/swapped-followed": 0.755,
+  "toward/train": 0.54,
+  "toward/heldout": 0.495,
+  "toward/wrong-colour": 0.075,
+  "toward/swapped-followed": 0.49,
+  "all/train": 0.755,
+  "all/heldout": 0.7233333333333333
+ },
+ "flow_scratch_12000_10_steps": {
+  "touch/train": 1.0,
+  "touch/heldout": 0.995,
+  "touch/wrong-colour": 0.3,
+  "touch/swapped-followed": 1.0,
+  "push/train": 0.685,
+  "push/heldout": 0.65,
+  "push/wrong-colour": 0.045,
+  "push/swapped-followed": 0.72,
+  "toward/train": 0.5,
+  "toward/heldout": 0.49,
+  "toward/wrong-colour": 0.06,
+  "toward/swapped-followed": 0.54,
+  "all/train": 0.7283333333333334,
+  "all/heldout": 0.7116666666666666
  }
 }
