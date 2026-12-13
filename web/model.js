@@ -268,7 +268,7 @@ function attentionJs(qkv, T, d, heads, pad) {
 }
 
 // img: Uint8Array 64*64*3 (HWC), tok: int[max_len], state: [x, y] -> H actions [[ax, ay], ...]
-// opts: { head: "l1" | "flow", steps, noise: Float32Array(H*2) }; flow needs loadFlow() first.
+// opts: { head: "l1" | "flow", steps, noise: Float32Array(H*2) or seed for gaussian() }; flow needs loadFlow() first.
 export function predict(model, img, tok, state, opts = {}, heads = 4) {
   const { W, d, meta } = model;
   const H = meta.chunk, L = meta.max_len;
@@ -291,7 +291,7 @@ export function predict(model, img, tok, state, opts = {}, heads = 4) {
   for (let t = 0; t < L; t++) pad[P + t] = tok[t] === 0 ? 1 : 0;
   for (let l = 0; l < model.layers; l++) block(W, `blocks.${l}.`, seq, T, d, heads, pad);
   const q = layerNorm(seq.subarray((T - H) * d), H, d, W["ln.weight"], W["ln.bias"]);
-  const y = opts.head === "flow" ? flowSample(W, q, H, d, opts.steps ?? 10, opts.noise) : linear(q, H, d, W["head.weight"], W["head.bias"], 2);
+  const y = opts.head === "flow" ? flowSample(W, q, H, d, opts.steps ?? 10, opts.noise ?? (opts.seed != null ? gaussian(H * 2, opts.seed) : null)) : linear(q, H, d, W["head.weight"], W["head.bias"], 2);
   const out = [];
   for (let h = 0; h < H; h++) out.push([y[2 * h], y[2 * h + 1]]);
   return out;

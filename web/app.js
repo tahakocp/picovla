@@ -1,4 +1,4 @@
-import { Env, render, MAX_STEPS, COLORS, DIRS } from "./sim.js";
+import { Env, mulberry32, render, MAX_STEPS, COLORS, DIRS } from "./sim.js";
 import { loadModel, loadFlow, predict, tokenize, setBackend, backend } from "./model.js";
 
 // ?js forces the plain-JS matmul, for comparing against the wasm kernel
@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 const cv = $("view"), ctx = cv.getContext("2d");
 const big = 448, small = 64;
 const EXEC = 4; // actions executed from each predicted chunk of 8, same as the README numbers
-let model, env, plan = [], planAt = 0, running = false, lastMs = 0;
+let model, env, plan = [], planAt = 0, running = false, lastMs = 0, noiseSeed = null;
 
 // Only used to show a success tick; the policy never sees this parse.
 export function parseTask(text, colors) {
@@ -21,8 +21,9 @@ export function parseTask(text, colors) {
   return { kind: "touch", color: cs[0], arg: null };
 }
 
-function newScene() {
-  env = Env.random();
+function newScene(seed) {
+  env = Env.random(seed == null ? Math.random : mulberry32(seed));
+  noiseSeed = seed ?? null;
   plan = [];
   planAt = 0;
   draw();
@@ -67,10 +68,11 @@ function status(extra = "") {
   return ok;
 }
 
-// "l1" or "flow:<steps>"; flow draws fresh noise for every chunk
+// "l1" or "flow:<steps>"; flow draws fresh noise for every chunk, from a counter when the scene is seeded
 function headOpts() {
   const [head, steps] = $("head").value.split(":");
-  return head === "flow" ? { head, steps: Number(steps) } : {};
+  if (head !== "flow") return {};
+  return noiseSeed == null ? { head, steps: Number(steps) } : { head, steps: Number(steps), seed: noiseSeed++ };
 }
 
 function stepOnce() {

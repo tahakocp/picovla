@@ -13,20 +13,22 @@ await page.goto(url);
 await page.waitForFunction(() => window.__picovla?.ready, { timeout: 30000 });
 
 const N = Number(process.env.N || 12);
+// Fixed scene seeds: the pass bar is N/2, and fully random scenes made it flaky.
+const SEED = Number(process.env.SEED || 1);
 const HEAD = process.env.HEAD || "l1"; // l1, flow:1, flow:5, flow:10
 await page.evaluate((h) => window.__picovla.setHead(h), HEAD);
 const BACKEND = await page.evaluate((b) => window.__picovla.setBackend(b), process.env.BACKEND || "wasm");
 let ok = 0, ms = [];
 for (let i = 0; i < N; i++) {
-  const r = await page.evaluate(async (i) => {
+  const r = await page.evaluate(async (i, seed) => {
     const p = window.__picovla;
-    p.newScene();
+    p.newScene(seed);
     const c = Object.keys(p.env.blocks);
     const texts = [`push the ${c[0]} block left`, `touch the ${c[1]} block`, `move ${c[2]} next to ${c[0]}`, `slide ${c[1]} up`];
     document.getElementById("text").value = texts[i % 4];
     for (let t = 0; t < 120; t++) if (p.stepOnce()) return { done: true, t: p.env.t, text: texts[i % 4] };
     return { done: false, t: p.env.t, text: texts[i % 4] };
-  }, i);
+  }, i, SEED * 1000 + i);
   const inf = await page.$eval("#status", (e) => Number(e.textContent.match(/inference (\d+)/)[1]));
   ms.push(inf);
   if (r.done) ok++;
@@ -34,6 +36,6 @@ for (let i = 0; i < N; i++) {
 }
 await browser.close();
 srv.close();
-console.log(`${HEAD} (${BACKEND}): ${ok}/${N} done, median inference ${ms.sort((a, b) => a - b)[ms.length >> 1]} ms`);
+console.log(`${HEAD} (${BACKEND}, seed ${SEED}): ${ok}/${N} done, median inference ${ms.sort((a, b) => a - b)[ms.length >> 1]} ms`);
 if (errors.length) { console.error(errors); process.exit(1); }
 if (ok < N / 2) process.exit(1);

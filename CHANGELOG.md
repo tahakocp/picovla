@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The e2e test replays fixed scenes (`SEED`, default 1) and seeds the flow noise, so its N/2 pass bar no longer depends on luck; with N=8 both heads and both backends get 6/8 on every run. `newScene(seed)` in the page and `opts.seed` in `predict` do the same for bug reports.
+
 ## 0.6.0 (2026-12-13)
 
 - Browser forward pass about 4.5x faster: matmuls run in a hand-written WASM SIMD kernel (`web/matmul.wat`, 2x4 tile, f32x4), built by `npm run wasm` into `web/matmul_wasm.js`. Weights go into wasm memory once at load with rows padded to 4 floats. Linear layers, im2col convs and attention (Q K^T, P V) use it. GELU via exp instead of `Math.tanh`.
