@@ -159,7 +159,7 @@ N=24 npm run e2e                            # needs Chrome; drives the real page
 
 ## Pretrained word vectors (experiment)
 
-The shipped model learns one vector per training word, so a word it never saw is `<unk>`. `--text glove` swaps that table for frozen GloVe 6B 50d vectors (4,000 words, 0.4 MB as float16) and one learned 50 to 128 map. Starting from the shipped 12k-step backbone it trains for 1,500 more steps. Half the colour words in each batch are replaced by aliases (maroon, mint, cobalt, ...) so the map sees more than four colour points, and the GloVe input gets a little Gaussian noise.
+The shipped model learns one vector per training word, so a word it never saw is `<unk>`. `--text glove` swaps that table for frozen GloVe 6B 50d vectors (1,800 words, 0.2 MB as float16) and one learned 50 to 128 map. Starting from the shipped 12k-step backbone it trains for 1,500 more steps. Half the colour words in each batch are replaced by aliases (maroon, mint, cobalt, ...) so the map sees more than four colour points, and the GloVe input gets a little Gaussian noise.
 
 The new `wild` split uses colour words that appear in neither set (crimson, scarlet, emerald, lime, azure, navy, gold, amber) and verbs the model has not met ("press", "nudge", "drive"). 100 unseen scenes per task, same scenes for both rows:
 
