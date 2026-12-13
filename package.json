@@ -2,6 +2,13 @@
   "name": "picovla-web",
   "private": true,
   "type": "module",
-  "scripts": { "e2e": "node e2e/smoke.mjs", "serve": "node e2e/serve.mjs" },
-  "devDependencies": { "puppeteer-core": "^24.0.0" }
+  "scripts": {
+    "e2e": "node e2e/smoke.mjs",
+    "serve": "node e2e/serve.mjs",
+    "wasm": "node scripts/build_wasm.mjs"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^24.0.0",
+    "wabt": "^1.0.37"
+  }
 }
