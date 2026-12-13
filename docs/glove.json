@@ -1,0 +1,32 @@
+{
+ "scenes_per_cell": 100,
+ "note": "table = shipped 12k L1 model (web/model); glove = same backbone, text path swapped, 1,500 steps, noise 0.2, alias-p 0.7",
+ "table": {
+  "touch/train": 1.0,
+  "touch/heldout": 0.98,
+  "touch/wild": 0.59,
+  "push/train": 0.76,
+  "push/heldout": 0.76,
+  "push/wild": 0.17,
+  "toward/train": 0.57,
+  "toward/heldout": 0.49,
+  "toward/wild": 0.09,
+  "all/train": 0.7766666666666667,
+  "all/heldout": 0.7433333333333333,
+  "all/wild": 0.2833333333333333
+ },
+ "glove": {
+  "touch/train": 1.0,
+  "touch/heldout": 0.74,
+  "touch/wild": 0.72,
+  "push/train": 0.75,
+  "push/heldout": 0.76,
+  "push/wild": 0.24,
+  "toward/train": 0.61,
+  "toward/heldout": 0.55,
+  "toward/wild": 0.22,
+  "all/train": 0.7866666666666666,
+  "all/heldout": 0.6833333333333332,
+  "all/wild": 0.3933333333333333
+ }
+}

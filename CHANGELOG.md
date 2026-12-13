@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `--text glove`: frozen GloVe 50d word vectors plus one learned map instead of a per-word table, `wild` evaluation split with colour synonyms and unseen verbs, alias augmentation (`--alias-p`), `scripts/make_glove.py`. Wild success 28.3% to 39.3% (100 scenes per task), held-out phrasing 74.3% to 68.3%. Experimental, not in the browser demo. `docs/glove.json`.
+
 ## 0.4.0 (2026-12-12)
 
 - Detour task (`picovla/detour.py`): the expert goes round an obstacle on a random side, so every scene has two right answers. Collects data, evaluates success / hit / stall and which side was taken, and measures how spread the sampled first chunks are.

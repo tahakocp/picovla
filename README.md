@@ -120,7 +120,7 @@ Read the files in this order.
 
 1. [`picovla/sim.py`](picovla/sim.py). A top-down table with three coloured discs and a two-link arm. Only the fingertip collides. The physics uses `+ - * /` and `sqrt` and nothing else, so `web/sim.js` reproduces it bit for bit.
 2. [`picovla/expert.py`](picovla/expert.py). A scripted policy that solves every task: go behind the block, line up, push through. It only looks at the current state, so the cloned policy never sees two answers for one picture.
-3. [`picovla/lang.py`](picovla/lang.py). 11 phrasing templates for training, 6 held out for testing, a 23-word vocabulary. No pretrained text model. The word embeddings start random like everything else.
+3. [`picovla/lang.py`](picovla/lang.py). 11 phrasing templates for training, 6 held out for testing, a 23-word vocabulary. No pretrained text model in the shipped weights; the GloVe path is an experiment, see below.
 4. [`picovla/data.py`](picovla/data.py). Runs the expert and records (image, words, fingertip, next 8 actions). Half the episodes add noise to the executed action but keep the clean label (DART). Without this the policy never learns to recover from its own small mistakes.
 5. [`picovla/model.py`](picovla/model.py). Three strided convolutions turn the image into 64 patch tokens. Add 10 word tokens, one fingertip token and 8 learned action queries, run a 4-layer transformer over all 83 tokens, read 8 (dx, dy) actions off the query tokens with a linear layer, or sample them with the flow-matching head. The attention is written out by hand so the JS port can follow it line by line.
 6. [`picovla/train.py`](picovla/train.py). L1 loss on the action chunk as in ACT, or the rectified-flow velocity loss with `--head flow`. AdamW, one-cycle schedule.
@@ -157,11 +157,24 @@ N=24 npm run e2e                            # needs Chrome; drives the real page
 - `web/model.js` matches the PyTorch forward pass within 2e-4 on four scenes, including an instruction with an unknown word. The flow head is checked the same way at 1, 5 and 10 steps with the same noise fed to both; over 40 scenes the largest difference was 3.0e-6 (L1) and 1.0e-6 (flow).
 - The e2e test loads the page in headless Chrome and runs instructions through the UI. Last local run: 18/24 done.
 
+## Pretrained word vectors (experiment)
+
+The shipped model learns one vector per training word, so a word it never saw is `<unk>`. `--text glove` swaps that table for frozen GloVe 6B 50d vectors (4,000 words, 0.4 MB as float16) and one learned 50 to 128 map. Starting from the shipped 12k-step backbone it trains for 1,500 more steps. Half the colour words in each batch are replaced by aliases (maroon, mint, cobalt, ...) so the map sees more than four colour points, and the GloVe input gets a little Gaussian noise.
+
+The new `wild` split uses colour words that appear in neither set (crimson, scarlet, emerald, lime, azure, navy, gold, amber) and verbs the model has not met ("press", "nudge", "drive"). 100 unseen scenes per task, same scenes for both rows:
+
+| text path | train phrasing | held-out phrasing | wild: touch | wild: push | wild: toward | wild: all |
+|---|---|---|---|---|---|---|
+| word table (shipped) | 77.7% | 74.3% | 59% | 17% | 9% | 28.3% |
+| GloVe + aliases | 78.7% | 68.3% | 72% | 24% | 22% | 39.3% |
+
+So it reads some colour synonyms it was never trained on (wild +11 points), but push and toward stay low because they also need the direction or the second colour right, and the held-out phrasing got worse (touch 98% to 74%): the noisy GloVe input hurts words the table model could simply ignore. One seed, one run per setting. Other settings I tried: no aliases 28% to 32% on wild, 2 aliases per colour 36% to 39%, 10 aliases per colour 37% to 39%. I did not ship this to the browser demo. Numbers are in `docs/glove.json`; `scripts/make_glove.py` rebuilds the vector file from the gensim copy of GloVe (PDDL licence).
+
 ## Limits
 
 - It is a 2D toy. Discs, a fingertip, no grasping, no friction model, no camera noise. Nothing here was run on a real robot.
 - "toward" (push one block next to another) works about half the time. The expert needs to go round the block and the cloned policy often stops short or drifts past. More data did not fix it: a second run on 6,000 episodes for 20,000 steps scored 39% overall, so I kept the first one.
-- Language understanding is word-level. It knows 21 words. Unknown words become `<unk>` and are ignored, which is why "shove" and "poke" still work: the colour and direction carry the meaning.
+- Language understanding is word-level. It knows 21 words. Unknown words become `<unk>` and are ignored (the GloVe experiment below tries to fix that), which is why "shove" and "poke" still work: the colour and direction carry the meaning.
 - Only one seed was trained for the shipped weights and for each head in the comparison.
 - All timings are CPU only. Nothing was trained or timed on a GPU.
 
