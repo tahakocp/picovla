@@ -11,7 +11,7 @@ const wasm = (() => {
     const bytes = Uint8Array.from(atob(matmulWasm), (c) => c.charCodeAt(0));
     if (!WebAssembly.validate(bytes)) return null;
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes));
-    return { mm: exports.mm, mem: exports.mem, top: 16, at: new WeakMap() };
+    return { mm: exports.mm, gelu: exports.gelu, softmax: exports.softmax, mem: exports.mem, top: 16, at: new WeakMap() };
   } catch {
     return null;
   }
@@ -99,20 +99,22 @@ function conv(x, C, S, w, b, O, k, stride, pad) {
       }
     }
   }
-  const yt = linear(cols, P, n, w, b, O); // (P, O)
+  const yt = linear(cols, P, n, w, b, O, true); // (P, O), GELU applied
   const y = new Float32Array(O * P);
-  for (let p = 0; p < P; p++) for (let o = 0; o < O; o++) y[o * P + p] = gelu(yt[p * O + o]);
+  for (let p = 0; p < P; p++) for (let o = 0; o < O; o++) y[o * P + p] = yt[p * O + o];
   return [y, So];
 }
 
-// x: T rows of n -> T rows of m, w is (m, n) like torch.nn.Linear.
-function linear(x, T, n, w, b, m) {
+// x: T rows of n -> T rows of m, w is (m, n) like torch.nn.Linear; act: apply GELU.
+function linear(x, T, n, w, b, m, act = false) {
   const wp = useWasm && wasm.at.get(w), bp = useWasm && b && wasm.at.get(b);
-  if (wp && bp) return linearWasm(x, T, n, wp, bp, m);
-  return linearJs(x, T, n, w, b, m);
+  if (wp && bp) return linearWasm(x, T, n, wp, bp, m, act);
+  const y = linearJs(x, T, n, w, b, m);
+  if (act) for (let i = 0; i < y.length; i++) y[i] = gelu(y[i]);
+  return y;
 }
 
-function linearWasm(x, T, n, wp, bp, m) {
+function linearWasm(x, T, n, wp, bp, m, act) {
   const n4 = (n + 3) & ~3, xp = wasmAlloc(T * n4 * 4 + T * m * 4), yp = xp + T * n4 * 4;
   const F = new Float32Array(wasm.mem.buffer);
   if (n === n4) F.set(x.subarray(0, T * n), xp / 4);
@@ -121,6 +123,7 @@ function linearWasm(x, T, n, wp, bp, m) {
     for (let t = 0; t < T; t++) F.set(x.subarray(t * n, (t + 1) * n), xp / 4 + t * n4);
   }
   wasm.mm(xp, T, n4, wp, bp, m, yp);
+  if (act) wasm.gelu(yp, T * m);
   return F.slice(yp / 4, yp / 4 + T * m);
 }
 
@@ -182,8 +185,7 @@ function block(W, p, x, T, d, heads, pad) {
   const out = useWasm ? attentionWasm(qkv, T, d, heads, pad) : attentionJs(qkv, T, d, heads, pad);
   const a = linear(out, T, d, W[p + "proj.weight"], W[p + "proj.bias"], d);
   for (let i = 0; i < T * d; i++) x[i] += a[i];
-  const h1 = linear(layerNorm(x, T, d, W[p + "ln2.weight"], W[p + "ln2.bias"]), T, d, W[p + "fc1.weight"], W[p + "fc1.bias"], 4 * d);
-  for (let i = 0; i < h1.length; i++) h1[i] = gelu(h1[i]);
+  const h1 = linear(layerNorm(x, T, d, W[p + "ln2.weight"], W[p + "ln2.bias"]), T, d, W[p + "fc1.weight"], W[p + "fc1.bias"], 4 * d, true);
   const h2 = linear(h1, T, 4 * d, W[p + "fc2.weight"], W[p + "fc2.bias"], d);
   for (let i = 0; i < T * d; i++) x[i] += h2[i];
 }
@@ -206,23 +208,19 @@ function attentionWasm(qkv, T, d, heads, pad) {
   const hd = d / heads, scale = 1 / Math.sqrt(hd);
   const out = new Float32Array(T * d);
   const Q = new Float32Array(T * hd), K = new Float32Array(T * hd), Vt = new Float32Array(hd * T), P = new Float32Array(T * T);
+  const mask = Float32Array.from(pad, (v) => (v ? -1e9 : 0));
+  // grow once up front: a grow inside the loop would detach the score view
+  const hd4 = (hd + 3) & ~3;
+  wasmAlloc(2 * T * hd4 * 4 + T * 4 + T * T * 4 + T * 4);
   for (let h = 0; h < heads; h++) {
     for (let j = 0; j < T; j++) {
       const r = j * 3 * d + h * hd;
       for (let e = 0; e < hd; e++) { Q[j * hd + e] = qkv[r + e]; K[j * hd + e] = qkv[r + d + e]; Vt[e * T + j] = qkv[r + 2 * d + e]; }
     }
-    const S = mmWasm(Q, T, hd, K, T);
-    for (let i = 0; i < T; i++) {
-      let mx = -Infinity;
-      for (let j = 0; j < T; j++) {
-        const s = pad[j] ? -1e9 : S[i * T + j] * scale;
-        P[i * T + j] = s;
-        if (s > mx) mx = s;
-      }
-      let z = 0;
-      for (let j = 0; j < T; j++) { const e = Math.exp(P[i * T + j] - mx); P[i * T + j] = e; z += e; }
-      for (let j = 0; j < T; j++) P[i * T + j] /= z;
-    }
+    const S = mmWasm(Q, T, hd, K, T), mp = S.byteOffset + T * T * 4;
+    new Float32Array(wasm.mem.buffer).set(mask, mp / 4);
+    wasm.softmax(S.byteOffset, T, T, scale, mp);
+    P.set(S);
     const A = mmWasm(P, T, T, Vt, hd);
     for (let i = 0; i < T; i++) out.set(A.subarray(i * hd, (i + 1) * hd), i * d + h * hd);
   }
@@ -328,10 +326,8 @@ function flowSample(W, q, H, d, steps, noise) {
         inp[o + 10 + k] = Math.cos(f);
       }
     }
-    const z = linear(inp, H, n, W["flow.inp.weight"], W["flow.inp.bias"], hid);
-    for (let j = 0; j < z.length; j++) z[j] = gelu(z[j]);
-    const z2 = linear(z, H, hid, W["flow.mid.weight"], W["flow.mid.bias"], hid);
-    for (let j = 0; j < z2.length; j++) z2[j] = gelu(z2[j]);
+    const z = linear(inp, H, n, W["flow.inp.weight"], W["flow.inp.bias"], hid, true);
+    const z2 = linear(z, H, hid, W["flow.mid.weight"], W["flow.mid.bias"], hid, true);
     const v = linear(z2, H, hid, W["flow.out.weight"], W["flow.out.bias"], 2);
     for (let j = 0; j < 2 * H; j++) x[j] += v[j] / steps;
   }
