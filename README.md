@@ -44,9 +44,9 @@ Numbers come from `docs/eval.json`, produced by `python -m picovla.evaluate --ab
 | parameters | 902,210 (L1 head), 1,005,890 (flow head) |
 | demonstrations | 3,000 episodes, 96,552 frames, collected in 27 s |
 | training | 12,000 steps, batch 128, 2,388 s on an 8-vCPU Xeon cloud VM, no GPU |
-| browser | 157 ms median per chunk in headless Chrome on the same VM (L1), 161 ms with 10 flow steps; one chunk per 4 steps |
+| browser | 67 ms median per chunk in headless Chrome on the same VM (L1), 72 ms with 10 flow steps; one chunk per 4 steps (0.5; it was 157 / 161 ms in 0.3) |
 | Python core | 532 non-blank, non-comment lines in `picovla/` (466 before the flow head) |
-| JS forward pass | 170 lines in `web/model.js` with both heads, no ML library |
+| JS forward pass | 231 lines in `web/model.js` with both heads, no ML library |
 
 ## Two action heads, same backbone
 
@@ -76,18 +76,29 @@ What I take from it:
 
 CPU per chunk is batch 1, one thread, median of 50 (`python scripts/bench_heads.py`). All rows are in `docs/heads.json`.
 
-### In the browser (0.3)
+### In the browser (0.3, faster in 0.5)
 
 The demo has a head selector: L1, or flow with 1, 5 or 10 steps. The flow head ships as a separate 0.4 MB file (`web/flow.bin`, only the `flow.*` tensors) because its backbone is the L1 one, bit for bit. Each chunk draws fresh noise.
 
-Median ms per chunk for `web/model.js`, same 8-vCPU VM:
+Median ms per chunk for `web/model.js`, same 8-vCPU VM. The 0.3 rows were measured on 2026-12-07; the 0.4 and 0.5 rows back to back on 2026-12-13, so compare those two:
 
 | | L1 | flow 1 | flow 5 | flow 10 |
 |---|---|---|---|---|
-| node 24, `node scripts/bench_web.mjs 60` | 151.9 | 150.9 | 158.8 | 163.0 |
-| headless Chrome, `HEAD=... N=12 npm run e2e` | 157 | 153 | 162 | 161 |
+| node 24, `node scripts/bench_web.mjs 60`, 0.3 | 151.9 | 150.9 | 158.8 | 163.0 |
+| node 24, same command, 0.4 code | 171.8 | 172.3 | 176.1 | 182.6 |
+| node 24, same command, 0.5 code | **63.8** | **63.4** | **65.8** | **68.5** |
+| headless Chrome, `HEAD=... N=12 npm run e2e`, 0.4 code | 171 | | | 186 |
+| headless Chrome, same, 0.5 code | **67** | | | **72** |
 
-The backbone is ~150 ms of that in plain JS; 10 flow steps add about 11 ms. In PyTorch the same gap is 0.8 ms on 2.3, so the JS matmul loop, not the head, is what to speed up next.
+0.5 makes the plain-JS forward pass 2.7x faster without changing the weights or the maths:
+
+- the convolutions build an im2col matrix once and go through the same matmul as the linear layers, instead of a 7-deep loop with bounds checks on every tap;
+- the matmul computes a 2 rows x 4 outputs tile per pass, so each loaded input and weight is used 4 or 2 times;
+- attention copies each head's keys and values into contiguous blocks before the score loop.
+
+Outputs stay the same up to float rounding: over 200 seeded scenes x both heads (400 chunks) the largest difference between the 0.4 and 0.5 code is 3.5e-6, and the parity test against torch gives 3.0e-7 (L1) and 4.8e-7 (flow), tolerance 2e-4. The e2e success counts (9/12 and 8/12 vs 10/12 and 12/12) are not comparable: the e2e picks random scenes each run. Measured on one VM only; I have not timed it on a phone or another browser. Numbers in `docs/web_speed.json`.
+
+The matmul is still about 75% of the time (85 M multiply-adds per chunk at ~1.8 G/s). WASM SIMD or WebGPU is the next step.
 
 ### Two right answers: the detour task
 
@@ -192,8 +203,7 @@ picovla is for reading the whole loop in an afternoon, not for controlling a rob
 
 ## Ideas for contributions
 
-- A from-scratch flow run for the full 12,000 steps.
-- A faster JS backbone (WASM SIMD or WebGPU); the head is already cheap.
+- A WASM SIMD or WebGPU matmul for the JS backbone; 0.5 got the plain-JS version to ~64 ms per chunk, the matmul is most of what is left.
 - An MSE head on the detour task, to see the mode averaging that L1 avoids.
 - A wrist-camera view or a second camera.
 - Swap the word embeddings for a small frozen text encoder and test phrasing it has never seen.

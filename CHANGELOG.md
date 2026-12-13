@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-13)
 
+- Browser forward pass 2.7x faster: `web/model.js` runs the convolutions as im2col + matmul, the matmul in 2x4 tiles, and attention over contiguous per-head K/V. Median ms per chunk, node 24, 60 reps, same VM, back to back: L1 171.8 to 63.8, flow 10 steps 182.6 to 68.5. Headless Chrome e2e: L1 171 to 67, flow 10 steps 186 to 72. Weights unchanged.
+- Largest output difference vs the 0.4 code over 400 chunks: 3.5e-6. Parity vs torch: 3.0e-7 (L1), 4.8e-7 (flow). `docs/web_speed.json`.
 - `--text glove`: frozen GloVe 50d word vectors plus one learned map instead of a per-word table, `wild` evaluation split with colour synonyms and unseen verbs, alias augmentation (`--alias-p`), `scripts/make_glove.py`. Wild success 28.3% to 39.3% (100 scenes per task), held-out phrasing 74.3% to 68.3%. Experimental, not in the browser demo. `docs/glove.json`.
 
 ## 0.4.0 (2026-12-12)
