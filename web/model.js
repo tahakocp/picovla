@@ -35,35 +35,63 @@ export function tokenize(meta, text) {
 
 const gelu = (x) => 0.5 * x * (1 + Math.tanh(0.7978845608028654 * (x + 0.044715 * x * x * x)));
 
+// Convolution as im2col + the blocked matmul below. Padding cells stay 0 in cols.
 function conv(x, C, S, w, b, O, k, stride, pad) {
-  const So = Math.floor((S + 2 * pad - k) / stride) + 1;
-  const y = new Float32Array(O * So * So);
-  for (let o = 0; o < O; o++) {
-    for (let i = 0; i < So; i++) {
-      for (let j = 0; j < So; j++) {
-        let s = b[o];
-        for (let c = 0; c < C; c++) {
-          for (let ki = 0; ki < k; ki++) {
-            const r = i * stride + ki - pad;
-            if (r < 0 || r >= S) continue;
-            for (let kj = 0; kj < k; kj++) {
-              const q = j * stride + kj - pad;
-              if (q < 0 || q >= S) continue;
-              s += w[((o * C + c) * k + ki) * k + kj] * x[(c * S + r) * S + q];
-            }
+  const So = Math.floor((S + 2 * pad - k) / stride) + 1, P = So * So, n = C * k * k;
+  const cols = new Float32Array(P * n);
+  for (let i = 0; i < So; i++) {
+    for (let j = 0; j < So; j++) {
+      const row = (i * So + j) * n;
+      for (let c = 0; c < C; c++) {
+        for (let ki = 0; ki < k; ki++) {
+          const r = i * stride + ki - pad;
+          if (r < 0 || r >= S) continue;
+          const xo = (c * S + r) * S, co = row + (c * k + ki) * k;
+          for (let kj = 0; kj < k; kj++) {
+            const q = j * stride + kj - pad;
+            if (q >= 0 && q < S) cols[co + kj] = x[xo + q];
           }
         }
-        y[(o * So + i) * So + j] = gelu(s);
       }
     }
   }
+  const yt = linear(cols, P, n, w, b, O); // (P, O)
+  const y = new Float32Array(O * P);
+  for (let p = 0; p < P; p++) for (let o = 0; o < O; o++) y[o * P + p] = gelu(yt[p * O + o]);
   return [y, So];
 }
 
-// x: T rows of n -> T rows of m, w is (m, n) like torch.nn.Linear
+// x: T rows of n -> T rows of m, w is (m, n) like torch.nn.Linear.
+// Blocked 2 rows x 4 outputs: each loaded x and w value is used several times.
 function linear(x, T, n, w, b, m) {
   const y = new Float32Array(T * m);
-  for (let t = 0; t < T; t++) {
+  const m4 = m & ~3;
+  let t = 0;
+  for (; t + 1 < T; t += 2) {
+    const x0 = t * n, x1 = x0 + n;
+    let o = 0;
+    for (; o < m4; o += 4) {
+      const w0 = o * n, w1 = w0 + n, w2 = w1 + n, w3 = w2 + n;
+      let a0 = 0, a1 = 0, a2 = 0, a3 = 0, c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+      for (let i = 0; i < n; i++) {
+        const u = x[x0 + i], v = x[x1 + i];
+        const p0 = w[w0 + i], p1 = w[w1 + i], p2 = w[w2 + i], p3 = w[w3 + i];
+        a0 += p0 * u; a1 += p1 * u; a2 += p2 * u; a3 += p3 * u;
+        c0 += p0 * v; c1 += p1 * v; c2 += p2 * v; c3 += p3 * v;
+      }
+      const b0 = b ? b[o] : 0, b1 = b ? b[o + 1] : 0, b2 = b ? b[o + 2] : 0, b3 = b ? b[o + 3] : 0;
+      const y0 = t * m + o, y1 = y0 + m;
+      y[y0] = a0 + b0; y[y0 + 1] = a1 + b1; y[y0 + 2] = a2 + b2; y[y0 + 3] = a3 + b3;
+      y[y1] = c0 + b0; y[y1 + 1] = c1 + b1; y[y1 + 2] = c2 + b2; y[y1 + 3] = c3 + b3;
+    }
+    for (; o < m; o++) {
+      let a = b ? b[o] : 0, c = a;
+      const wo = o * n;
+      for (let i = 0; i < n; i++) { a += w[wo + i] * x[x0 + i]; c += w[wo + i] * x[x1 + i]; }
+      y[t * m + o] = a; y[(t + 1) * m + o] = c;
+    }
+  }
+  for (; t < T; t++) {
     for (let o = 0; o < m; o++) {
       let s = b ? b[o] : 0;
       const wo = o * n, xo = t * n;
@@ -91,23 +119,35 @@ function block(W, p, x, T, d, heads, pad) {
   const hd = d / heads;
   const qkv = linear(layerNorm(x, T, d, W[p + "ln1.weight"], W[p + "ln1.bias"]), T, d, W[p + "qkv.weight"], W[p + "qkv.bias"], 3 * d);
   const out = new Float32Array(T * d);
-  const sc = new Float32Array(T);
+  const sc = new Float32Array(T), K = new Float32Array(T * hd), V = new Float32Array(T * hd);
+  const scale = 1 / Math.sqrt(hd);
   for (let h = 0; h < heads; h++) {
+    // copy this head's keys and values into contiguous (T, hd) blocks
+    for (let j = 0; j < T; j++) {
+      const r = j * 3 * d + h * hd;
+      for (let e = 0; e < hd; e++) { K[j * hd + e] = qkv[r + d + e]; V[j * hd + e] = qkv[r + 2 * d + e]; }
+    }
     for (let i = 0; i < T; i++) {
+      const qo = i * 3 * d + h * hd;
       let mx = -Infinity;
       for (let j = 0; j < T; j++) {
-        let s = 0;
-        for (let e = 0; e < hd; e++) s += qkv[i * 3 * d + h * hd + e] * qkv[j * 3 * d + d + h * hd + e];
-        s = pad[j] ? -1e9 : s / Math.sqrt(hd);
+        let s = -1e9;
+        if (!pad[j]) {
+          s = 0;
+          const ko = j * hd;
+          for (let e = 0; e < hd; e++) s += qkv[qo + e] * K[ko + e];
+          s *= scale;
+        }
         sc[j] = s;
         if (s > mx) mx = s;
       }
       let z = 0;
       for (let j = 0; j < T; j++) { sc[j] = Math.exp(sc[j] - mx); z += sc[j]; }
-      for (let e = 0; e < hd; e++) {
-        let s = 0;
-        for (let j = 0; j < T; j++) s += sc[j] * qkv[j * 3 * d + 2 * d + h * hd + e];
-        out[i * d + h * hd + e] = s / z;
+      const oo = i * d + h * hd;
+      for (let j = 0; j < T; j++) {
+        const p = sc[j] / z, vo = j * hd;
+        if (p === 0) continue;
+        for (let e = 0; e < hd; e++) out[oo + e] += p * V[vo + e];
       }
     }
   }
