@@ -44,7 +44,7 @@ Numbers come from `docs/eval.json`, produced by `python -m picovla.evaluate --ab
 | parameters | 902,210 (L1 head), 1,005,890 (flow head) |
 | demonstrations | 3,000 episodes, 96,552 frames, collected in 27 s |
 | training | 12,000 steps, batch 128, 2,388 s on an 8-vCPU Xeon cloud VM, no GPU |
-| browser | 10 ms median per chunk in headless Chrome on the same VM (L1), 11 ms with 10 flow steps; one chunk per 4 steps (0.6.2; 12 / 13.5 ms in 0.6.1, 15 / 17 ms in 0.6, 67 / 72 ms in 0.5, 157 / 161 ms in 0.3) |
+| browser | 9 ms median per chunk in headless Chrome on the same VM (L1), 10-11 ms with 10 flow steps; one chunk per 4 steps (0.6.3; 10 / 11 ms in 0.6.2, 12 / 13.5 ms in 0.6.1, 15 / 17 ms in 0.6, 67 / 72 ms in 0.5, 157 / 161 ms in 0.3) |
 | Python core | 532 non-blank, non-comment lines in `picovla/` (466 before the flow head) |
 | JS forward pass | 334 lines in `web/model.js` with both heads, plus a 274-line WASM text module (`web/matmul.wat`), no ML library |
 
@@ -76,11 +76,11 @@ What I take from it:
 
 CPU per chunk is batch 1, one thread, median of 50 (`python scripts/bench_heads.py`). All rows are in `docs/heads.json`.
 
-### In the browser (0.3, faster in 0.5, 0.6, 0.6.1 and 0.6.2)
+### In the browser (0.3, faster in 0.5, 0.6, 0.6.1, 0.6.2 and 0.6.3)
 
 The demo has a head selector: L1, or flow with 1, 5 or 10 steps. The flow head ships as a separate 0.4 MB file (`web/flow.bin`, only the `flow.*` tensors) because its backbone is the L1 one, bit for bit. Each chunk draws fresh noise.
 
-Median ms per chunk for `web/model.js`, same 8-vCPU VM. The 0.3 rows were measured on 2026-12-07; the 0.4 and 0.5 rows back to back on 2026-12-13, the 0.6 rows back to back with a second 0.5 run later that day, the 0.6.1 rows back to back with 0.6 in the evening, and the 0.6.2 rows back to back with 0.6.1 later (node: 120 reps, versions alternated 3 times, median of the 3 runs):
+Median ms per chunk for `web/model.js`, same 8-vCPU VM. The 0.3 rows were measured on 2026-12-07; the 0.4 and 0.5 rows back to back on 2026-12-13, the 0.6 rows back to back with a second 0.5 run later that day, the 0.6.1 rows back to back with 0.6 in the evening, the 0.6.2 rows back to back with 0.6.1 later, and the 0.6.3 rows back to back with 0.6.2 (node: 120 reps, versions alternated 3 times, median of the 3 runs):
 
 | | L1 | flow 1 | flow 5 | flow 10 |
 |---|---|---|---|---|
@@ -105,6 +105,10 @@ Median ms per chunk for `web/model.js`, same 8-vCPU VM. The 0.3 rows were measur
 | node 24, `BACKEND=js`, 0.6.2 code (fallback) | 62.7 | 62.5 | 64.3 | 67.2 |
 | headless Chrome, 0.6.1 code (later run) | 12 | | | 13.5 |
 | headless Chrome, 0.6.2 code (wasm) | **10** | | | **11** |
+| node 24, 120 reps, 0.6.2 code (wasm, later run) | 8.6 | 8.7 | 9.0 | 9.4 |
+| node 24, 120 reps, 0.6.3 code (wasm) | **8.0** | **7.8** | **8.1** | **8.5** |
+| headless Chrome, 0.6.2 code (later run, 2 runs) | 10-11 | | | 11 |
+| headless Chrome, 0.6.3 code (wasm, 2 runs) | **9** | | | **10-11** |
 
 0.5 makes the plain-JS forward pass 2.7x faster without changing the weights or the maths:
 
@@ -126,6 +130,8 @@ If the runtime has no WebAssembly SIMD, `model.js` falls back to the 0.5 JS loop
 In 0.6 the wasm kernel was about 43% of the 12.7 ms in node, softmax, head copies and residual adds about 26%, GELU 12%, im2col 8%. 0.6.1 moves the attention softmax and every GELU (conv, MLP, flow head) into the same wasm module. Wasm has no `exp`, so the module has its own on 4 lanes: `x = n ln2 + r`, a degree-6 polynomial for `e^r`, `2^n` written straight into the exponent bits, 0 below -87. That takes node from 12.7 to 9.7 ms (L1) and 14.0 to 10.3 (flow 10), Chrome from 15 to 11 and 17 to 12. The exp is float32 where `Math.exp` is float64, so outputs move a little more than in 0.6: largest difference vs 0.6 over 400 chunks 6.6e-6, torch parity still within 4.8e-7 for both backends on the test scenes. The JS fallback is untouched and gives the 0.6 (and 0.5) outputs bit for bit. WebGPU would more likely pay off for many scenes at once than for one chunk; I have not tried it.
 
 0.6.2 keeps the transformer blocks inside wasm memory. A fresh profile of 0.6.1 had the kernel at 57%, exp 10%, and then a tail of JS glue: im2col plus a transpose after every conv 9%, residual adds 5%, copying activations in and out of wasm 5%, per-head Q/K/V copies 3%. Now the token sequence is copied in once before the first block and out once after the last; layer norm and the residual adds are small SIMD functions in the module; the kernel takes row strides, so Q K^T reads each head's columns straight out of the packed qkv buffer and P V writes into that head's output columns, and only V is transposed (in wasm). The convs keep activations pixel-major, so the matmul output is already the next conv's input and the transpose is gone. Node goes from 9.7 to 8.6 ms (L1) and 10.5 to 9.3 (flow 10), about 11%, Chrome from 12 to 10 and 13.5 to 11. Largest difference vs 0.6.1 over 400 chunks 4.5e-6 (float32 sums in layer norm); torch parity over 20 scenes 1.1e-6 (L1) and 1.2e-6 (flow) for wasm, tolerance 2e-4. The JS fallback gives the 0.6.1 outputs bit for bit. The matmul kernel is now 63% of the time, so the next real gain has to come from the kernel itself or from batching scenes.
+
+0.6.3 takes two smaller bites. The kernel tile grows from 2 to 3 rows (12 accumulators, 3 input vectors, 1 weight vector: 16 SIMD registers), so each weight vector is loaded once per three rows; the sums are formed in the same order, so the outputs are bit-identical. And im2col moved into wasm with the rest of the conv stack, which removes the JS patch loop and the copy of every cols matrix into wasm memory. Node goes from 8.6 to 8.0 ms (L1) and 9.4 to 8.5 (flow 10); in Chrome the change is about 1 ms, near the 1 ms resolution of the e2e timer.
 
 ### Two right answers: the detour task
 
@@ -230,7 +236,7 @@ picovla is for reading the whole loop in an afternoon, not for controlling a rob
 
 ## Ideas for contributions
 
-- A faster matmul kernel (it is 63% of the time in 0.6.2: bigger tiles without register spills, or relaxed-SIMD FMA with a fallback), im2col in wasm, or a WebGPU path for many scenes at once; 0.6.2 is at ~8.6 ms per chunk in node and 10 ms in Chrome on one VM.
+- A faster matmul kernel (still most of the time: relaxed-SIMD FMA with a fallback, or a transposed-weight layout that skips the horizontal sums), or a WebGPU path for many scenes at once; 0.6.3 is at ~8 ms per chunk in node and 9 ms in Chrome on one VM.
 - An MSE head on the detour task, to see the mode averaging that L1 avoids.
 - A wrist-camera view or a second camera.
 - Swap the word embeddings for a small frozen text encoder and test phrasing it has never seen.

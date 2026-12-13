@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.3 (2026-12-13)
+
+- The matmul kernel works on 3 rows x 4 outputs per tile (2 x 4 for the last rows), so each weight vector it loads is used three times instead of two. Same summation order per output, so results do not change.
+- im2col runs in wasm and the whole conv stack stays in wasm memory: the image is copied in once and only the last feature map comes out. Before, the JS im2col plus copying each cols matrix into wasm was about 11% of a chunk.
+- Median ms per chunk, same VM, back to back with 0.6.2: node 24 (120 reps, 3 alternating runs) L1 8.6 to 8.0, flow 10 steps 9.4 to 8.5; headless Chrome e2e (2 runs) L1 10-11 to 9, flow 10 steps 11 to 10-11, done counts unchanged (8/12, 9/12).
+- Outputs are bit-identical to 0.6.2 for both backends (400 chunks wasm, 100 chunks JS fallback).
+
 ## 0.6.2 (2026-12-13)
 
 - Transformer blocks run inside wasm memory: the sequence is copied in once and out once, layer norm and residual adds are SIMD functions in the module, and the kernel takes row strides so attention reads each head straight from qkv and writes straight into its output columns (only V is transposed, in wasm). Convs keep activations pixel-major, which drops the transpose after each conv.

@@ -76,6 +76,26 @@
         "flow 5": 64.31,
         "flow 10": 67.2
       }
+    },
+    "v0.6.3_vs_v0.6.2": {
+      "command": "node scripts/bench_web.mjs 120, versions alternated 3 times, median of the 3 runs",
+      "v0.6.2_code": {
+        "l1": 8.63,
+        "flow 1": 8.71,
+        "flow 5": 9.02,
+        "flow 10": 9.37
+      },
+      "v0.6.3_code": {
+        "l1": 7.96,
+        "flow 1": 7.83,
+        "flow 5": 8.1,
+        "flow 10": 8.51
+      },
+      "v0.6.3_kernel_only_3x4_tile": {
+        "l1": 8.49,
+        "flow 10": 9.26,
+        "note": "first commit alone, best of 3 alternating runs vs 0.6.2 8.77"
+      }
     }
   },
   "chrome_e2e": {
@@ -131,6 +151,30 @@
         "l1": "8/12 both versions",
         "flow 10": "9/12 both versions"
       }
+    },
+    "v0.6.3_vs_v0.6.2": {
+      "command": "HEAD=l1|flow:10 N=12 SEED=1 npm run e2e, 2 alternating runs",
+      "v0.6.2_code": {
+        "l1": [
+          10,
+          11
+        ],
+        "flow 10": [
+          11,
+          11
+        ]
+      },
+      "v0.6.3_code": {
+        "l1": [
+          9,
+          9
+        ],
+        "flow 10": [
+          11,
+          10
+        ]
+      },
+      "done_counts": "identical: l1 8/12, flow 10 9/12"
     }
   },
   "equivalence": {
@@ -169,7 +213,9 @@
         "l1": 5.36e-07,
         "flow": 5.96e-07
       }
-    }
+    },
+    "max_abs_diff_v0.6.2_vs_v0.6.3_wasm": 0.0,
+    "max_abs_diff_v0.6.2_vs_v0.6.3_js_fallback": 0.0
   },
   "profile_v0.6_node": {
     "wasm matmul kernel": 0.426,
