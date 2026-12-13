@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 (2026-12-13)
+
+- Browser forward pass about 4.5x faster: matmuls run in a hand-written WASM SIMD kernel (`web/matmul.wat`, 2x4 tile, f32x4), built by `npm run wasm` into `web/matmul_wasm.js`. Weights go into wasm memory once at load with rows padded to 4 floats. Linear layers, im2col convs and attention (Q K^T, P V) use it. GELU via exp instead of `Math.tanh`.
+- Median ms per chunk, same VM, back to back with the 0.5 code: node 24 (60 reps) L1 63.1 to 12.7, flow 10 steps 68.7 to 14.0; headless Chrome e2e L1 67 to 15, flow 10 steps 73 to 17. `docs/web_speed.json`.
+- Plain-JS fallback when WebAssembly SIMD is missing; `?js` in the demo URL, `BACKEND=js` for the bench and e2e. The fallback reproduces the 0.5 outputs bit for bit over 400 chunks; wasm vs 0.5: 5.7e-7. Parity tests vs torch now run both backends.
+
 ## 0.5.0 (2026-12-13)
 
 - Browser forward pass 2.7x faster: `web/model.js` runs the convolutions as im2col + matmul, the matmul in 2x4 tiles, and attention over contiguous per-head K/V. Median ms per chunk, node 24, 60 reps, same VM, back to back: L1 171.8 to 63.8, flow 10 steps 182.6 to 68.5. Headless Chrome e2e: L1 171 to 67, flow 10 steps 186 to 72. Weights unchanged.

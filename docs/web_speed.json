@@ -4,21 +4,89 @@
   "date": "2026-12-13",
   "node_bench": {
     "command": "node scripts/bench_web.mjs 60",
-    "v0.4_code": {"l1": 171.84, "flow 1": 172.34, "flow 5": 176.14, "flow 10": 182.6},
-    "v0.5_code": {"l1": 63.82, "flow 1": 63.37, "flow 5": 65.82, "flow 10": 68.47}
+    "v0.4_code": {
+      "l1": 171.84,
+      "flow 1": 172.34,
+      "flow 5": 176.14,
+      "flow 10": 182.6
+    },
+    "v0.5_code": {
+      "l1": 63.82,
+      "flow 1": 63.37,
+      "flow 5": 65.82,
+      "flow 10": 68.47
+    },
+    "second_run_same_session": {
+      "v0.5_code": {
+        "l1": 63.14,
+        "flow 1": 63.46,
+        "flow 5": 65.79,
+        "flow 10": 68.65
+      },
+      "v0.6_code_wasm": {
+        "l1": 12.73,
+        "flow 1": 12.9,
+        "flow 5": 13.39,
+        "flow 10": 13.98
+      },
+      "v0.6_code_js_fallback": {
+        "l1": 61.69,
+        "flow 1": 61.96,
+        "flow 5": 63.87,
+        "flow 10": 66.89
+      }
+    }
   },
   "chrome_e2e": {
     "command": "HEAD=l1|flow:10 N=12 npm run e2e",
-    "v0.4_code": {"l1": 171, "flow 10": 186},
-    "v0.5_code": {"l1": 67, "flow 10": 72},
-    "note": "random scenes per run, so the done counts are not comparable"
+    "v0.4_code": {
+      "l1": 171,
+      "flow 10": 186
+    },
+    "v0.5_code": {
+      "l1": 67,
+      "flow 10": 72
+    },
+    "note": "random scenes per run, so the done counts are not comparable",
+    "second_run_same_session": {
+      "v0.5_code": {
+        "l1": 67,
+        "flow 10": 73
+      },
+      "v0.6_code_wasm": {
+        "l1": 15,
+        "flow 10": 17
+      },
+      "v0.6_code_js_fallback": {
+        "l1": 65,
+        "flow 10": 71
+      }
+    }
   },
   "equivalence": {
     "scenes": 200,
     "chunks": 400,
-    "heads": ["l1", "flow 10 steps, fixed noise"],
-    "max_abs_diff_v0.4_vs_v0.5": 3.47e-6,
-    "parity_vs_torch_max_abs_err": {"l1": 2.98e-7, "flow": 4.77e-7},
-    "parity_tolerance": 2e-4
+    "heads": [
+      "l1",
+      "flow 10 steps, fixed noise"
+    ],
+    "max_abs_diff_v0.4_vs_v0.5": 3.47e-06,
+    "parity_vs_torch_max_abs_err": {
+      "l1": 2.98e-07,
+      "flow": 4.77e-07
+    },
+    "parity_tolerance": 0.0002,
+    "max_abs_diff_v0.5_vs_v0.6_wasm": 5.66e-07,
+    "max_abs_diff_v0.5_vs_v0.6_js_fallback": 0.0,
+    "parity_vs_torch_v0.6_wasm_20_scenes": {
+      "l1": 3.87e-07,
+      "flow": 4.77e-07
+    }
+  },
+  "profile_v0.6_node": {
+    "wasm matmul kernel": 0.426,
+    "attention softmax and copies": 0.263,
+    "gelu": 0.115,
+    "im2col": 0.084
   }
 }

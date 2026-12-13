@@ -1,6 +1,6 @@
 # picovla
 
-A vision-language-action robot policy written from scratch in about 530 lines of PyTorch. It looks at a 64x64 picture, reads an English instruction and moves a two-link arm, with either an L1 or a flow-matching action head. It trains in 40 minutes on a CPU, and the same weights, both heads, run in your browser in plain JavaScript.
+A vision-language-action robot policy written from scratch in about 530 lines of PyTorch. It looks at a 64x64 picture, reads an English instruction and moves a two-link arm, with either an L1 or a flow-matching action head. It trains in 40 minutes on a CPU, and the same weights, both heads, run in your browser in JavaScript, with the matmuls in a 1 KB hand-written WASM SIMD kernel (plain-JS fallback).
 
 **[Try it in the browser](https://tahakocp.github.io/picovla/)** (4.0 MB, no install, nothing leaves the page; switch between the L1 and flow heads)
 
@@ -44,9 +44,9 @@ Numbers come from `docs/eval.json`, produced by `python -m picovla.evaluate --ab
 | parameters | 902,210 (L1 head), 1,005,890 (flow head) |
 | demonstrations | 3,000 episodes, 96,552 frames, collected in 27 s |
 | training | 12,000 steps, batch 128, 2,388 s on an 8-vCPU Xeon cloud VM, no GPU |
-| browser | 67 ms median per chunk in headless Chrome on the same VM (L1), 72 ms with 10 flow steps; one chunk per 4 steps (0.5; it was 157 / 161 ms in 0.3) |
+| browser | 15 ms median per chunk in headless Chrome on the same VM (L1), 17 ms with 10 flow steps; one chunk per 4 steps (0.6; 67 / 72 ms in 0.5, 157 / 161 ms in 0.3) |
 | Python core | 532 non-blank, non-comment lines in `picovla/` (466 before the flow head) |
-| JS forward pass | 231 lines in `web/model.js` with both heads, no ML library |
+| JS forward pass | 339 lines in `web/model.js` with both heads, plus a 105-line WASM text kernel (`web/matmul.wat`), no ML library |
 
 ## Two action heads, same backbone
 
@@ -76,11 +76,11 @@ What I take from it:
 
 CPU per chunk is batch 1, one thread, median of 50 (`python scripts/bench_heads.py`). All rows are in `docs/heads.json`.
 
-### In the browser (0.3, faster in 0.5)
+### In the browser (0.3, faster in 0.5 and 0.6)
 
 The demo has a head selector: L1, or flow with 1, 5 or 10 steps. The flow head ships as a separate 0.4 MB file (`web/flow.bin`, only the `flow.*` tensors) because its backbone is the L1 one, bit for bit. Each chunk draws fresh noise.
 
-Median ms per chunk for `web/model.js`, same 8-vCPU VM. The 0.3 rows were measured on 2026-12-07; the 0.4 and 0.5 rows back to back on 2026-12-13, so compare those two:
+Median ms per chunk for `web/model.js`, same 8-vCPU VM. The 0.3 rows were measured on 2026-12-07; the 0.4 and 0.5 rows back to back on 2026-12-13, and the 0.6 rows back to back with a second 0.5 run later that day:
 
 | | L1 | flow 1 | flow 5 | flow 10 |
 |---|---|---|---|---|
@@ -89,6 +89,12 @@ Median ms per chunk for `web/model.js`, same 8-vCPU VM. The 0.3 rows were measur
 | node 24, same command, 0.5 code | **63.8** | **63.4** | **65.8** | **68.5** |
 | headless Chrome, `HEAD=... N=12 npm run e2e`, 0.4 code | 171 | | | 186 |
 | headless Chrome, same, 0.5 code | **67** | | | **72** |
+| node 24, same command, 0.5 code (second run) | 63.1 | 63.5 | 65.8 | 68.7 |
+| node 24, same command, 0.6 code (wasm) | **12.7** | **12.9** | **13.4** | **14.0** |
+| node 24, `BACKEND=js`, 0.6 code (fallback) | 61.7 | 62.0 | 63.9 | 66.9 |
+| headless Chrome, 0.5 code (second run) | 67 | | | 73 |
+| headless Chrome, 0.6 code (wasm) | **15** | | | **17** |
+| headless Chrome, `BACKEND=js`, 0.6 code | 65 | | | 71 |
 
 0.5 makes the plain-JS forward pass 2.7x faster without changing the weights or the maths:
 
@@ -98,7 +104,16 @@ Median ms per chunk for `web/model.js`, same 8-vCPU VM. The 0.3 rows were measur
 
 Outputs stay the same up to float rounding: over 200 seeded scenes x both heads (400 chunks) the largest difference between the 0.4 and 0.5 code is 3.5e-6, and the parity test against torch gives 3.0e-7 (L1) and 4.8e-7 (flow), tolerance 2e-4. The e2e success counts (9/12 and 8/12 vs 10/12 and 12/12) are not comparable: the e2e picks random scenes each run. Measured on one VM only; I have not timed it on a phone or another browser. Numbers in `docs/web_speed.json`.
 
-The matmul is still about 75% of the time (85 M multiply-adds per chunk at ~1.8 G/s). WASM SIMD or WebGPU is the next step.
+0.6 moves the matmuls into WebAssembly, another 4.5x in Chrome and 5x in node:
+
+- `web/matmul.wat` is one hand-written function, `y = x W^T + b` with 128-bit SIMD and the same 2x4 tile. `npm run wasm` compiles it (wabt) into `web/matmul_wasm.js` as base64, so the module loads synchronously and there is no extra fetch;
+- the weights are copied into wasm memory once at load, each row zero-padded to a multiple of 4 floats, so the inner loop has no scalar tail (conv 1 has 75 inputs per output, the flow head 146);
+- the linear layers, the im2col convs and, per head, the attention scores (Q K^T) and P V all go through it;
+- GELU uses `x / (1 + exp(-2u))`, the same tanh approximation, because `Math.tanh` was 15% of the time.
+
+If the runtime has no WebAssembly SIMD, `model.js` falls back to the 0.5 JS loops; `?js` in the demo URL forces them. The parity tests run against torch with both backends. Over the same 400 chunks the largest difference between the 0.5 code and 0.6 is 5.7e-7, and the JS fallback gives the 0.5 outputs bit for bit. Torch parity for the wasm path over 20 scenes: 3.9e-7 (L1), 4.8e-7 (flow). Again one VM only, plus the GitHub runner in CI; I have not timed a phone, Firefox or Safari.
+
+What is left at 12.7 ms in node: the wasm kernel about 43%, softmax, head copies and residual adds about 26%, GELU 12%, im2col 8%. WebGPU would more likely pay off for many scenes at once than for one chunk; I have not tried it.
 
 ### Two right answers: the detour task
 
@@ -203,7 +218,7 @@ picovla is for reading the whole loop in an afternoon, not for controlling a rob
 
 ## Ideas for contributions
 
-- A WASM SIMD or WebGPU matmul for the JS backbone; 0.5 got the plain-JS version to ~64 ms per chunk, the matmul is most of what is left.
+- Softmax and GELU in the wasm kernel too, or a WebGPU path for many scenes at once; 0.6 is at ~13 ms per chunk in node and 15 ms in Chrome on one VM.
 - An MSE head on the detour task, to see the mode averaging that L1 avoids.
 - A wrist-camera view or a second camera.
 - Swap the word embeddings for a small frozen text encoder and test phrasing it has never seen.
