@@ -104,6 +104,30 @@ function conv(x, C, S, w, b, O, k, stride, pad) {
   return [linear(cols, P, n, w, b, O, true), So]; // (P, O), GELU applied
 }
 
+// The whole conv stack inside wasm memory: the image goes in once, im2col, matmul
+// and GELU run there, and only the last feature map comes back out.
+function convsWasm(W, x, S, convs) {
+  let C = 3, need = x.length;
+  const plan = convs.map(([O, k, pad], i) => {
+    const So = Math.floor((S + 2 * pad - k) / 2) + 1, n4 = (C * k * k + 3) & ~3, l = { C, S, O, k, pad, So, n4, i };
+    need += So * So * n4 + So * So * O;
+    C = O; S = So;
+    return l;
+  });
+  let xp = wasmAlloc(need * 4);
+  new Float32Array(wasm.mem.buffer).set(x, xp / 4);
+  let top = xp + x.length * 4;
+  for (const l of plan) {
+    const cols = top, yp = cols + l.So * l.So * l.n4 * 4;
+    wasm.im2col(xp, l.C, l.S, l.k, 2, l.pad, l.So, cols, l.n4 * 4);
+    wasm.mm(cols, l.So * l.So, l.n4, wasm.at.get(W[`conv.${l.i}.weight`]), wasm.at.get(W[`conv.${l.i}.bias`]), l.O, yp);
+    wasm.gelu(yp, l.So * l.So * l.O);
+    xp = yp; top = yp + l.So * l.So * l.O * 4;
+  }
+  const last = plan[plan.length - 1];
+  return [new Float32Array(wasm.mem.buffer).slice(xp / 4, xp / 4 + last.So * last.So * last.O), last.So];
+}
+
 // x: T rows of n -> T rows of m, w is (m, n) like torch.nn.Linear; act: apply GELU.
 function linear(x, T, n, w, b, m, act = false) {
   const wp = useWasm && wasm.at.get(w), bp = useWasm && b && wasm.at.get(b);
@@ -272,7 +296,8 @@ export function predict(model, img, tok, state, opts = {}, heads = 4) {
   for (let i = 0; i < S * S * 3; i++) x[i] = img[i] / 255 - 0.5;
   const convs = [[32, 5, 2], [64, 3, 1], [d, 3, 1]];
   let C = 3;
-  convs.forEach(([O, k, pad], i) => {
+  if (useWasm && convs.every((_, i) => wasm.at.get(W[`conv.${i}.weight`]))) [x, S] = convsWasm(W, x, S, convs);
+  else convs.forEach(([O, k, pad], i) => {
     [x, S] = conv(x, C, S, W[`conv.${i}.weight`], W[`conv.${i}.bias`], O, k, 2, pad);
     C = O;
   });

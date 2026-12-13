@@ -327,6 +327,52 @@
       (local.set $t (i32.add (local.get $t) (i32.const 1)))
       (br $tl))))
 
+;; im2col for a pixel-major input x (S*S pixels of C channels): row (i*So+j) of
+  ;; cols gets the k*k patch of every channel in torch weight order (c, ki, kj),
+  ;; zeros for padding cells and for the row tail up to n4. rs = row stride in bytes.
+  (func (export "im2col") (param $x i32) (param $C i32) (param $S i32) (param $k i32) (param $st i32) (param $pad i32) (param $So i32) (param $cols i32) (param $rs i32)
+    (local $i i32) (local $j i32) (local $c i32) (local $ki i32) (local $kj i32)
+    (local $r i32) (local $q i32) (local $dst i32) (local $end i32) (local $v f32)
+    (block $id (loop $il
+      (br_if $id (i32.ge_s (local.get $i) (local.get $So)))
+      (local.set $j (i32.const 0))
+      (block $jd (loop $jl
+        (br_if $jd (i32.ge_s (local.get $j) (local.get $So)))
+        (local.set $dst (i32.add (local.get $cols) (i32.mul (i32.add (i32.mul (local.get $i) (local.get $So)) (local.get $j)) (local.get $rs))))
+        (local.set $end (i32.add (local.get $dst) (local.get $rs)))
+        (local.set $c (i32.const 0))
+        (block $cd (loop $cl
+          (br_if $cd (i32.ge_s (local.get $c) (local.get $C)))
+          (local.set $ki (i32.const 0))
+          (block $kid (loop $kil
+            (br_if $kid (i32.ge_s (local.get $ki) (local.get $k)))
+            (local.set $r (i32.sub (i32.add (i32.mul (local.get $i) (local.get $st)) (local.get $ki)) (local.get $pad)))
+            (local.set $kj (i32.const 0))
+            (block $kjd (loop $kjl
+              (br_if $kjd (i32.ge_s (local.get $kj) (local.get $k)))
+              (local.set $q (i32.sub (i32.add (i32.mul (local.get $j) (local.get $st)) (local.get $kj)) (local.get $pad)))
+              (local.set $v (f32.const 0))
+              (if (i32.and (i32.lt_u (local.get $r) (local.get $S)) (i32.lt_u (local.get $q) (local.get $S)))
+                (then (local.set $v (f32.load (i32.add (local.get $x)
+                  (i32.shl (i32.add (i32.mul (i32.add (i32.mul (local.get $r) (local.get $S)) (local.get $q)) (local.get $C)) (local.get $c)) (i32.const 2)))))))
+              (f32.store (local.get $dst) (local.get $v))
+              (local.set $dst (i32.add (local.get $dst) (i32.const 4)))
+              (local.set $kj (i32.add (local.get $kj) (i32.const 1)))
+              (br $kjl)))
+            (local.set $ki (i32.add (local.get $ki) (i32.const 1)))
+            (br $kil)))
+          (local.set $c (i32.add (local.get $c) (i32.const 1)))
+          (br $cl)))
+        (block $zd (loop $zl
+          (br_if $zd (i32.ge_u (local.get $dst) (local.get $end)))
+          (f32.store (local.get $dst) (f32.const 0))
+          (local.set $dst (i32.add (local.get $dst) (i32.const 4)))
+          (br $zl)))
+        (local.set $j (i32.add (local.get $j) (i32.const 1)))
+        (br $jl)))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br $il))))
+
   ;; y += x over n floats (n a multiple of 4)
   (func (export "add") (param $y i32) (param $x i32) (param $n i32)
     (local $e i32)
