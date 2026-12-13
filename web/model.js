@@ -76,7 +76,8 @@ export function tokenize(meta, text) {
   return ids;
 }
 
-const gelu = (x) => 0.5 * x * (1 + Math.tanh(0.7978845608028654 * (x + 0.044715 * x * x * x)));
+// tanh-approximate GELU, written as x / (1 + exp(-2u)) because Math.tanh is slow in V8
+const gelu = (x) => x / (1 + Math.exp(-1.5957691216057308 * (x + 0.044715 * x * x * x)));
 
 // Convolution as im2col + the blocked matmul below. Padding cells stay 0 in cols.
 function conv(x, C, S, w, b, O, k, stride, pad) {
@@ -177,8 +178,59 @@ function layerNorm(x, T, d, g, b) {
 }
 
 function block(W, p, x, T, d, heads, pad) {
-  const hd = d / heads;
   const qkv = linear(layerNorm(x, T, d, W[p + "ln1.weight"], W[p + "ln1.bias"]), T, d, W[p + "qkv.weight"], W[p + "qkv.bias"], 3 * d);
+  const out = useWasm ? attentionWasm(qkv, T, d, heads, pad) : attentionJs(qkv, T, d, heads, pad);
+  const a = linear(out, T, d, W[p + "proj.weight"], W[p + "proj.bias"], d);
+  for (let i = 0; i < T * d; i++) x[i] += a[i];
+  const h1 = linear(layerNorm(x, T, d, W[p + "ln2.weight"], W[p + "ln2.bias"]), T, d, W[p + "fc1.weight"], W[p + "fc1.bias"], 4 * d);
+  for (let i = 0; i < h1.length; i++) h1[i] = gelu(h1[i]);
+  const h2 = linear(h1, T, 4 * d, W[p + "fc2.weight"], W[p + "fc2.bias"], d);
+  for (let i = 0; i < T * d; i++) x[i] += h2[i];
+}
+
+// x (T, n) times w (m, n)^T with zero bias, both copied into wasm scratch memory.
+// Returns a view into that memory: read it before the next wasm call.
+function mmWasm(x, T, n, w, m) {
+  const n4 = (n + 3) & ~3, xp = wasmAlloc((T + m) * n4 * 4 + m * 4 + T * m * 4);
+  const wp = xp + T * n4 * 4, bp = wp + m * n4 * 4, yp = bp + m * 4;
+  const F = new Float32Array(wasm.mem.buffer);
+  F.fill(0, xp / 4, yp / 4);
+  for (let t = 0; t < T; t++) F.set(x.subarray(t * n, (t + 1) * n), xp / 4 + t * n4);
+  for (let o = 0; o < m; o++) F.set(w.subarray(o * n, (o + 1) * n), wp / 4 + o * n4);
+  wasm.mm(xp, T, n4, wp, bp, m, yp);
+  return F.subarray(yp / 4, yp / 4 + T * m);
+}
+
+// Same attention as attentionJs, with scores = Q K^T and out = P V as two kernel calls per head.
+function attentionWasm(qkv, T, d, heads, pad) {
+  const hd = d / heads, scale = 1 / Math.sqrt(hd);
+  const out = new Float32Array(T * d);
+  const Q = new Float32Array(T * hd), K = new Float32Array(T * hd), Vt = new Float32Array(hd * T), P = new Float32Array(T * T);
+  for (let h = 0; h < heads; h++) {
+    for (let j = 0; j < T; j++) {
+      const r = j * 3 * d + h * hd;
+      for (let e = 0; e < hd; e++) { Q[j * hd + e] = qkv[r + e]; K[j * hd + e] = qkv[r + d + e]; Vt[e * T + j] = qkv[r + 2 * d + e]; }
+    }
+    const S = mmWasm(Q, T, hd, K, T);
+    for (let i = 0; i < T; i++) {
+      let mx = -Infinity;
+      for (let j = 0; j < T; j++) {
+        const s = pad[j] ? -1e9 : S[i * T + j] * scale;
+        P[i * T + j] = s;
+        if (s > mx) mx = s;
+      }
+      let z = 0;
+      for (let j = 0; j < T; j++) { const e = Math.exp(P[i * T + j] - mx); P[i * T + j] = e; z += e; }
+      for (let j = 0; j < T; j++) P[i * T + j] /= z;
+    }
+    const A = mmWasm(P, T, T, Vt, hd);
+    for (let i = 0; i < T; i++) out.set(A.subarray(i * hd, (i + 1) * hd), i * d + h * hd);
+  }
+  return out;
+}
+
+function attentionJs(qkv, T, d, heads, pad) {
+  const hd = d / heads;
   const out = new Float32Array(T * d);
   const sc = new Float32Array(T), K = new Float32Array(T * hd), V = new Float32Array(T * hd);
   const scale = 1 / Math.sqrt(hd);
@@ -212,12 +264,7 @@ function block(W, p, x, T, d, heads, pad) {
       }
     }
   }
-  const a = linear(out, T, d, W[p + "proj.weight"], W[p + "proj.bias"], d);
-  for (let i = 0; i < T * d; i++) x[i] += a[i];
-  const h1 = linear(layerNorm(x, T, d, W[p + "ln2.weight"], W[p + "ln2.bias"]), T, d, W[p + "fc1.weight"], W[p + "fc1.bias"], 4 * d);
-  for (let i = 0; i < h1.length; i++) h1[i] = gelu(h1[i]);
-  const h2 = linear(h1, T, 4 * d, W[p + "fc2.weight"], W[p + "fc2.bias"], d);
-  for (let i = 0; i < T * d; i++) x[i] += h2[i];
+  return out;
 }
 
 // img: Uint8Array 64*64*3 (HWC), tok: int[max_len], state: [x, y] -> H actions [[ax, ay], ...]
