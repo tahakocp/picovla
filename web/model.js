@@ -11,7 +11,7 @@ const wasm = (() => {
     const bytes = Uint8Array.from(atob(matmulWasm), (c) => c.charCodeAt(0));
     if (!WebAssembly.validate(bytes)) return null;
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes));
-    return { mm: exports.mm, gelu: exports.gelu, softmax: exports.softmax, mem: exports.mem, top: 16, at: new WeakMap() };
+    return { ...exports, top: 16, at: new WeakMap() };
   } catch {
     return null;
   }
@@ -80,6 +80,8 @@ export function tokenize(meta, text) {
 const gelu = (x) => x / (1 + Math.exp(-1.5957691216057308 * (x + 0.044715 * x * x * x)));
 
 // Convolution as im2col + the blocked matmul below. Padding cells stay 0 in cols.
+// x and the result are pixel-major (S*S rows of C channels), so the matmul output
+// is already the next layer's input and no transpose is needed.
 function conv(x, C, S, w, b, O, k, stride, pad) {
   const So = Math.floor((S + 2 * pad - k) / stride) + 1, P = So * So, n = C * k * k;
   const cols = new Float32Array(P * n);
@@ -90,19 +92,16 @@ function conv(x, C, S, w, b, O, k, stride, pad) {
         for (let ki = 0; ki < k; ki++) {
           const r = i * stride + ki - pad;
           if (r < 0 || r >= S) continue;
-          const xo = (c * S + r) * S, co = row + (c * k + ki) * k;
+          const xo = r * S * C + c, co = row + (c * k + ki) * k;
           for (let kj = 0; kj < k; kj++) {
             const q = j * stride + kj - pad;
-            if (q >= 0 && q < S) cols[co + kj] = x[xo + q];
+            if (q >= 0 && q < S) cols[co + kj] = x[xo + q * C];
           }
         }
       }
     }
   }
-  const yt = linear(cols, P, n, w, b, O, true); // (P, O), GELU applied
-  const y = new Float32Array(O * P);
-  for (let p = 0; p < P; p++) for (let o = 0; o < O; o++) y[o * P + p] = yt[p * O + o];
-  return [y, So];
+  return [linear(cols, P, n, w, b, O, true), So]; // (P, O), GELU applied
 }
 
 // x: T rows of n -> T rows of m, w is (m, n) like torch.nn.Linear; act: apply GELU.
@@ -182,7 +181,7 @@ function layerNorm(x, T, d, g, b) {
 
 function block(W, p, x, T, d, heads, pad) {
   const qkv = linear(layerNorm(x, T, d, W[p + "ln1.weight"], W[p + "ln1.bias"]), T, d, W[p + "qkv.weight"], W[p + "qkv.bias"], 3 * d);
-  const out = useWasm ? attentionWasm(qkv, T, d, heads, pad) : attentionJs(qkv, T, d, heads, pad);
+  const out = attentionJs(qkv, T, d, heads, pad);
   const a = linear(out, T, d, W[p + "proj.weight"], W[p + "proj.bias"], d);
   for (let i = 0; i < T * d; i++) x[i] += a[i];
   const h1 = linear(layerNorm(x, T, d, W[p + "ln2.weight"], W[p + "ln2.bias"]), T, d, W[p + "fc1.weight"], W[p + "fc1.bias"], 4 * d, true);
@@ -190,41 +189,40 @@ function block(W, p, x, T, d, heads, pad) {
   for (let i = 0; i < T * d; i++) x[i] += h2[i];
 }
 
-// x (T, n) times w (m, n)^T with zero bias, both copied into wasm scratch memory.
-// Returns a view into that memory: read it before the next wasm call.
-function mmWasm(x, T, n, w, m) {
-  const n4 = (n + 3) & ~3, xp = wasmAlloc((T + m) * n4 * 4 + m * 4 + T * m * 4);
-  const wp = xp + T * n4 * 4, bp = wp + m * n4 * 4, yp = bp + m * 4;
+// All transformer blocks inside wasm memory: seq is copied in once and out once,
+// layer norm, residual adds and per-head reads happen there too. Q K^T reads the
+// head's columns straight out of qkv (strided kernel), P V writes into its columns.
+function blocksWasm(W, layers, seq, T, d, heads, pad) {
+  const hd = d / heads, T4 = (T + 3) & ~3, scale = 1 / Math.sqrt(hd), at = (k) => wasm.at.get(W[k]);
+  const sizes = { x: T * d, h: T * d, qkv: 3 * T * d, att: T * d, tmp: T * d, f1: 4 * T * d, S: T * T4, Vt: hd * T4, zero: Math.max(T4, hd), mask: T4 };
+  const base = wasmAlloc(Object.values(sizes).reduce((a, n) => a + n, 0) * 4), p = {};
+  let off = base;
+  for (const [k, n] of Object.entries(sizes)) { p[k] = off; off += n * 4; }
   const F = new Float32Array(wasm.mem.buffer);
-  F.fill(0, xp / 4, yp / 4);
-  for (let t = 0; t < T; t++) F.set(x.subarray(t * n, (t + 1) * n), xp / 4 + t * n4);
-  for (let o = 0; o < m; o++) F.set(w.subarray(o * n, (o + 1) * n), wp / 4 + o * n4);
-  wasm.mm(xp, T, n4, wp, bp, m, yp);
-  return F.subarray(yp / 4, yp / 4 + T * m);
-}
-
-// Same attention as attentionJs, with scores = Q K^T and out = P V as two kernel calls per head.
-function attentionWasm(qkv, T, d, heads, pad) {
-  const hd = d / heads, scale = 1 / Math.sqrt(hd);
-  const out = new Float32Array(T * d);
-  const Q = new Float32Array(T * hd), K = new Float32Array(T * hd), Vt = new Float32Array(hd * T), P = new Float32Array(T * T);
-  const mask = Float32Array.from(pad, (v) => (v ? -1e9 : 0));
-  // grow once up front: a grow inside the loop would detach the score view
-  const hd4 = (hd + 3) & ~3;
-  wasmAlloc(2 * T * hd4 * 4 + T * 4 + T * T * 4 + T * 4);
-  for (let h = 0; h < heads; h++) {
-    for (let j = 0; j < T; j++) {
-      const r = j * 3 * d + h * hd;
-      for (let e = 0; e < hd; e++) { Q[j * hd + e] = qkv[r + e]; K[j * hd + e] = qkv[r + d + e]; Vt[e * T + j] = qkv[r + 2 * d + e]; }
+  F.fill(0, base / 4, off / 4); // zero bias and the T..T4 padding of S and Vt
+  F.set(seq, p.x / 4);
+  for (let j = 0; j < T; j++) F[p.mask / 4 + j] = pad[j] ? -1e9 : 0;
+  const qs = 3 * d * 4;
+  for (let l = 0; l < layers; l++) {
+    const k = `blocks.${l}.`;
+    wasm.ln(p.x, T, d, at(k + "ln1.weight"), at(k + "ln1.bias"), p.h);
+    wasm.mm(p.h, T, d, at(k + "qkv.weight"), at(k + "qkv.bias"), 3 * d, p.qkv);
+    for (let h = 0; h < heads; h++) {
+      const q = p.qkv + h * hd * 4;
+      wasm.mms(q, qs, T, hd, q + d * 4, qs, p.zero, T, p.S, T4 * 4);
+      wasm.softmax(p.S, T, T, scale, p.mask, T4 * 4);
+      wasm.tr(q + 2 * d * 4, qs, T, hd, p.Vt, T4 * 4);
+      wasm.mms(p.S, T4 * 4, T, T4, p.Vt, T4 * 4, p.zero, hd, p.att + h * hd * 4, d * 4);
     }
-    const S = mmWasm(Q, T, hd, K, T), mp = S.byteOffset + T * T * 4;
-    new Float32Array(wasm.mem.buffer).set(mask, mp / 4);
-    wasm.softmax(S.byteOffset, T, T, scale, mp);
-    P.set(S);
-    const A = mmWasm(P, T, T, Vt, hd);
-    for (let i = 0; i < T; i++) out.set(A.subarray(i * hd, (i + 1) * hd), i * d + h * hd);
+    wasm.mm(p.att, T, d, at(k + "proj.weight"), at(k + "proj.bias"), d, p.tmp);
+    wasm.add(p.x, p.tmp, T * d);
+    wasm.ln(p.x, T, d, at(k + "ln2.weight"), at(k + "ln2.bias"), p.h);
+    wasm.mm(p.h, T, d, at(k + "fc1.weight"), at(k + "fc1.bias"), 4 * d, p.f1);
+    wasm.gelu(p.f1, 4 * T * d);
+    wasm.mm(p.f1, T, 4 * d, at(k + "fc2.weight"), at(k + "fc2.bias"), d, p.tmp);
+    wasm.add(p.x, p.tmp, T * d);
   }
-  return out;
+  seq.set(F.subarray(p.x / 4, p.x / 4 + T * d));
 }
 
 function attentionJs(qkv, T, d, heads, pad) {
@@ -271,7 +269,7 @@ export function predict(model, img, tok, state, opts = {}, heads = 4) {
   const { W, d, meta } = model;
   const H = meta.chunk, L = meta.max_len;
   let S = 64, x = new Float32Array(3 * S * S);
-  for (let i = 0; i < S * S; i++) for (let c = 0; c < 3; c++) x[c * S * S + i] = img[i * 3 + c] / 255 - 0.5;
+  for (let i = 0; i < S * S * 3; i++) x[i] = img[i] / 255 - 0.5;
   const convs = [[32, 5, 2], [64, 3, 1], [d, 3, 1]];
   let C = 3;
   convs.forEach(([O, k, pad], i) => {
@@ -280,14 +278,15 @@ export function predict(model, img, tok, state, opts = {}, heads = 4) {
   });
   const P = S * S, T = P + L + 1 + H;
   const seq = new Float32Array(T * d);
-  for (let p = 0; p < P; p++) for (let e = 0; e < d; e++) seq[p * d + e] = x[e * P + p] + W.img_pos[p * d + e];
+  for (let p = 0; p < P; p++) for (let e = 0; e < d; e++) seq[p * d + e] = x[p * d + e] + W.img_pos[p * d + e];
   for (let t = 0; t < L; t++) for (let e = 0; e < d; e++) seq[(P + t) * d + e] = W["word.weight"][tok[t] * d + e] + W.word_pos[t * d + e];
   const st = linear(Float32Array.from(state), 1, 2, W["state.weight"], W["state.bias"], d);
   seq.set(st, (P + L) * d);
   for (let h = 0; h < H; h++) for (let e = 0; e < d; e++) seq[(P + L + 1 + h) * d + e] = W.query[h * d + e];
   const pad = new Uint8Array(T);
   for (let t = 0; t < L; t++) pad[P + t] = tok[t] === 0 ? 1 : 0;
-  for (let l = 0; l < model.layers; l++) block(W, `blocks.${l}.`, seq, T, d, heads, pad);
+  if (useWasm && d % 4 === 0 && (d / heads) % 4 === 0) blocksWasm(W, model.layers, seq, T, d, heads, pad);
+  else for (let l = 0; l < model.layers; l++) block(W, `blocks.${l}.`, seq, T, d, heads, pad);
   const q = layerNorm(seq.subarray((T - H) * d), H, d, W["ln.weight"], W["ln.bias"]);
   const y = opts.head === "flow" ? flowSample(W, q, H, d, opts.steps ?? 10, opts.noise ?? (opts.seed != null ? gaussian(H * 2, opts.seed) : null)) : linear(q, H, d, W["head.weight"], W["head.bias"], 2);
   const out = [];
