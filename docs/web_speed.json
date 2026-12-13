@@ -35,6 +35,26 @@
         "flow 5": 63.87,
         "flow 10": 66.89
       }
+    },
+    "evening_run_same_session": {
+      "v0.6_code_wasm": {
+        "l1": 12.68,
+        "flow 1": 13.74,
+        "flow 5": 13.48,
+        "flow 10": 13.95
+      },
+      "v0.6.1_code_wasm": {
+        "l1": 9.67,
+        "flow 1": 9.74,
+        "flow 5": 10.03,
+        "flow 10": 10.34
+      },
+      "v0.6.1_code_js_fallback": {
+        "l1": 61.36,
+        "flow 1": 61.92,
+        "flow 5": 64.09,
+        "flow 10": 66.83
+      }
     }
   },
   "chrome_e2e": {
@@ -47,7 +67,7 @@
       "l1": 67,
       "flow 10": 72
     },
-    "note": "random scenes per run, so the done counts are not comparable",
+    "note": "random scenes per run up to 0.6, so those done counts are not comparable; from 0.6.1 the e2e uses fixed scene seeds (SEED=1) and seeded flow noise",
     "second_run_same_session": {
       "v0.5_code": {
         "l1": 67,
@@ -60,6 +80,20 @@
       "v0.6_code_js_fallback": {
         "l1": 65,
         "flow 10": 71
+      }
+    },
+    "evening_run_same_session": {
+      "v0.6_code_wasm": {
+        "l1": 15,
+        "flow 10": 17
+      },
+      "v0.6.1_code_wasm": {
+        "l1": 11,
+        "flow 10": 12
+      },
+      "done_seed_1_n_12": {
+        "l1": "8/12 both versions",
+        "flow 10": "9/12 both versions"
       }
     }
   },
@@ -81,6 +115,12 @@
     "parity_vs_torch_v0.6_wasm_20_scenes": {
       "l1": 3.87e-07,
       "flow": 4.77e-07
+    },
+    "max_abs_diff_v0.6_vs_v0.6.1_wasm": 6.62e-06,
+    "max_abs_diff_v0.6_vs_v0.6.1_js_fallback": 0.0,
+    "parity_vs_torch_v0.6.1_test_scenes_max": {
+      "wasm": 4.77e-07,
+      "js": 4.77e-07
     }
   },
   "profile_v0.6_node": {

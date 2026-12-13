@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 (2026-12-13)
 
+- Attention softmax and all GELUs run in the wasm module, with a float32 SIMD exp (range reduction + degree-6 polynomial). Median ms per chunk, same VM, back to back with 0.6: node 24 (60 reps) L1 12.7 to 9.7, flow 10 steps 14.0 to 10.3; headless Chrome e2e L1 15 to 11, flow 10 steps 17 to 12. `docs/web_speed.json`.
+- Largest output difference vs 0.6 over 400 chunks: 6.6e-6 (float32 exp instead of `Math.exp`). Torch parity within 4.8e-7 for both backends. The JS fallback is unchanged and bit-identical to 0.6.
 - The e2e test replays fixed scenes (`SEED`, default 1) and seeds the flow noise, so its N/2 pass bar no longer depends on luck; with N=8 both heads and both backends get 6/8 on every run. `newScene(seed)` in the page and `opts.seed` in `predict` do the same for bug reports.
 
 ## 0.6.0 (2026-12-13)
