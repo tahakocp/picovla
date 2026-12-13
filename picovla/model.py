@@ -6,6 +6,8 @@ import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import os
+import numpy as np
 from .lang import VOCAB, MAX_LEN
 from .data import H
 
@@ -28,12 +30,21 @@ class Block(nn.Module):
 
 
 class PicoVLA(nn.Module):
-    def __init__(self, d=128, heads=4, layers=4, head="l1", flow_steps=10):
+    def __init__(self, d=128, heads=4, layers=4, head="l1", flow_steps=10, text="table"):
+        """text="table": one learned vector per training word (unknown words are <unk>).
+        text="glove": frozen GloVe vectors (picovla/glove50.npy) and one learned 50 -> d map,
+        so a word that never appeared in training still lands near its synonyms."""
         super().__init__()
+        self.text, self.glove_noise = text, 0.0
         self.kind, self.flow_steps = head, flow_steps
         self.conv = nn.ModuleList([nn.Conv2d(3, 32, 5, 2, 2), nn.Conv2d(32, 64, 3, 2, 1), nn.Conv2d(64, d, 3, 2, 1)])
         self.img_pos = nn.Parameter(torch.randn(64, d) * 0.02)
-        self.word = nn.Embedding(len(VOCAB), d)
+        if text == "glove":
+            table = np.load(os.path.join(os.path.dirname(__file__), "glove50.npy")).astype(np.float32)
+            self.register_buffer("glove", torch.from_numpy(table), persistent=False)
+            self.word_map = nn.Linear(table.shape[1], d)
+        else:
+            self.word = nn.Embedding(len(VOCAB), d)
         self.word_pos = nn.Parameter(torch.randn(MAX_LEN, d) * 0.02)
         self.state = nn.Linear(2, d)
         self.query = nn.Parameter(torch.randn(H, d) * 0.02)
@@ -63,7 +74,14 @@ class PicoVLA(nn.Module):
         for c in self.conv:
             x = F.gelu(c(x), approximate="tanh")
         vis = x.flatten(2).transpose(1, 2) + self.img_pos           # (B,64,d)
-        txt = self.word(tok) + self.word_pos                         # (B,L,d)
+        if self.text == "glove":
+            g = self.glove[tok]
+            if self.training and self.glove_noise:   # keeps the map on coarse meaning, not on exact coordinates
+                g = g + self.glove_noise * torch.randn_like(g)
+            words = self.word_map(g)
+        else:
+            words = self.word(tok)
+        txt = words + self.word_pos                         # (B,L,d)
         st = self.state(state)[:, None]                              # (B,1,d)
         q = self.query.expand(img.shape[0], -1, -1)                  # (B,H,d)
         x = torch.cat([vis, txt, st, q], 1)
@@ -103,3 +121,18 @@ class FlowHead(nn.Module):
             t = torch.full((h.shape[0], 1), i / steps)
             x = x + self.velocity(h, x, t) / steps
         return x
+
+
+def fit_word_map(model, table_weight, alpha=1.0):
+    """Start the GloVe model where the table model is: ridge-fit word_map so that
+    word_map(glove[w]) matches the learned vector of every word the table model has."""
+    n = table_weight.shape[0]
+    g = model.glove[:n].clone()
+    keep = torch.arange(n) > 1                                     # <pad>, <unk> have no GloVe vector
+    x = torch.cat([g[keep], torch.ones(int(keep.sum()), 1)], 1)
+    y = table_weight[keep]
+    reg = alpha * torch.eye(x.shape[1])
+    reg[-1, -1] = 0
+    w = torch.linalg.solve(x.T @ x + reg, x.T @ y)
+    model.word_map.weight.data = w[:-1].T.contiguous()
+    model.word_map.bias.data = w[-1].clone()

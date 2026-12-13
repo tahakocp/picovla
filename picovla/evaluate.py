@@ -36,7 +36,8 @@ def other_task(env, rng):
 
 @torch.no_grad()
 def run(model, envs, texts, execute=4):
-    tok = torch.tensor([tokenize(s) for s in texts])
+    wide = getattr(model, "text", "table") == "glove"
+    tok = torch.tensor([tokenize(s, wide) for s in texts])
     done = np.zeros(len(envs), bool)
     for t in range(MAX_STEPS):
         if t % execute == 0:
@@ -60,12 +61,13 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--ablate", action="store_true")
     ap.add_argument("--expert", action="store_true", help="also score the scripted expert on the same scenes")
+    ap.add_argument("--text", choices=["table", "glove"], default="table")
     ap.add_argument("--head", choices=["l1", "flow"], default="l1")
     ap.add_argument("--flow-steps", type=int, default=10)
     ap.add_argument("--threads", type=int, default=8)
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
-    model = PicoVLA(head=a.head, flow_steps=a.flow_steps)
+    model = PicoVLA(head=a.head, flow_steps=a.flow_steps, text=a.text)
     if a.ckpt.endswith(".pt"):
         model.load_state_dict(torch.load(a.ckpt))
     else:
@@ -75,7 +77,7 @@ def main():
     res = {}
     for k, kind in enumerate(KINDS):
         rng = np.random.default_rng(100 + k)
-        for split in ["train", "heldout"]:
+        for split in ["train", "heldout", "wild"]:
             envs = scenes(kind, a.n, 10_000 + k)
             res[f"{kind}/{split}"] = float(run(model, envs, [phrase(e.task, rng, split) for e in envs], a.execute).mean())
         if a.expert:
@@ -94,6 +96,7 @@ def main():
         print({x: y for x, y in res.items() if x.startswith(kind)}, flush=True)
     res["all/train"] = float(np.mean([res[f"{k}/train"] for k in KINDS]))
     res["all/heldout"] = float(np.mean([res[f"{k}/heldout"] for k in KINDS]))
+    res["all/wild"] = float(np.mean([res[f"{k}/wild"] for k in KINDS]))
     print(json.dumps(res, indent=1))
     if a.out:
         json.dump(res, open(a.out, "w"), indent=1)

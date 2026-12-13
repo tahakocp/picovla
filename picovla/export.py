@@ -3,7 +3,7 @@ import argparse
 import json
 import numpy as np
 import torch
-from .lang import VOCAB, MAX_LEN
+from .lang import VOCAB, WVOCAB, MAX_LEN
 from .data import H
 
 
@@ -34,6 +34,15 @@ def main():
     ap.add_argument("--only", default="", help="key prefix, e.g. flow. to ship just the head")
     a = ap.parse_args()
     sd = {k: v for k, v in torch.load(a.ckpt).items() if k.startswith(a.only)}
+    vocab = VOCAB
+    if "word_map.weight" in sd:
+        # word_map is linear, so applying it to every GloVe row now gives the browser an
+        # ordinary (words x d) table and web/model.js needs no change
+        from .model import PicoVLA
+        m = PicoVLA(text="glove")
+        with torch.no_grad():
+            sd["word.weight"] = torch.nn.functional.linear(m.glove, sd.pop("word_map.weight"), sd.pop("word_map.bias"))
+        vocab = WVOCAB
     index, blobs, off = {}, [], 0
     for k, v in sd.items():
         arr = v.float().numpy().astype("<f4").ravel()
@@ -41,7 +50,7 @@ def main():
         blobs.append(arr)
         off += arr.size
     np.concatenate(blobs).tofile(a.out + ".bin")
-    json.dump({"vocab": VOCAB, "max_len": MAX_LEN, "chunk": H, "tensors": index}, open(a.out + ".json", "w"))
+    json.dump({"vocab": vocab, "max_len": MAX_LEN, "chunk": H, "tensors": index}, open(a.out + ".json", "w"))
     print(f"{off:,} floats -> {a.out}.bin ({off * 4 / 1e6:.1f} MB)")
 
 
