@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2 (2026-12-13)
+
+- Transformer blocks run inside wasm memory: the sequence is copied in once and out once, layer norm and residual adds are SIMD functions in the module, and the kernel takes row strides so attention reads each head straight from qkv and writes straight into its output columns (only V is transposed, in wasm). Convs keep activations pixel-major, which drops the transpose after each conv.
+- Median ms per chunk, same VM, back to back with 0.6.1: node 24 (120 reps, 3 alternating runs) L1 9.7 to 8.6, flow 10 steps 10.5 to 9.3; headless Chrome e2e L1 12 to 10, flow 10 steps 13.5 to 11, done counts unchanged (8/12, 9/12). `docs/web_speed.json` also has the 0.6.1 and 0.6.2 profiles.
+- Largest output difference vs 0.6.1 over 400 chunks: 4.5e-6 (wasm), 0 (JS fallback). Torch parity over 20 scenes: 1.1e-6 / 1.2e-6 (wasm), 5.4e-7 / 6.0e-7 (JS).
+
 ## 0.6.1 (2026-12-13)
 
 - Attention softmax and all GELUs run in the wasm module, with a float32 SIMD exp (range reduction + degree-6 polynomial). Median ms per chunk, same VM, back to back with 0.6: node 24 (60 reps) L1 12.7 to 9.7, flow 10 steps 14.0 to 10.3; headless Chrome e2e L1 15 to 11, flow 10 steps 17 to 12. `docs/web_speed.json`.

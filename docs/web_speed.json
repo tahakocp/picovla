@@ -55,6 +55,27 @@
         "flow 5": 64.09,
         "flow 10": 66.83
       }
+    },
+    "late_evening_run_same_session": {
+      "command": "node scripts/bench_web.mjs 120, alternating versions 3 times, median of the 3 runs",
+      "v0.6.1_code_wasm": {
+        "l1": 9.71,
+        "flow 1": 9.79,
+        "flow 5": 10.05,
+        "flow 10": 10.49
+      },
+      "v0.6.2_code_wasm": {
+        "l1": 8.63,
+        "flow 1": 8.65,
+        "flow 5": 8.93,
+        "flow 10": 9.28
+      },
+      "v0.6.2_code_js_fallback_60_reps": {
+        "l1": 62.66,
+        "flow 1": 62.53,
+        "flow 5": 64.31,
+        "flow 10": 67.2
+      }
     }
   },
   "chrome_e2e": {
@@ -95,6 +116,21 @@
         "l1": "8/12 both versions",
         "flow 10": "9/12 both versions"
       }
+    },
+    "late_evening_run_same_session": {
+      "note": "two alternating runs each, identical results both times",
+      "v0.6.1_code_wasm": {
+        "l1": 12,
+        "flow 10": 13.5
+      },
+      "v0.6.2_code_wasm": {
+        "l1": 10,
+        "flow 10": 11
+      },
+      "done_seed_1_n_12": {
+        "l1": "8/12 both versions",
+        "flow 10": "9/12 both versions"
+      }
     }
   },
   "equivalence": {
@@ -121,6 +157,18 @@
     "parity_vs_torch_v0.6.1_test_scenes_max": {
       "wasm": 4.77e-07,
       "js": 4.77e-07
+    },
+    "max_abs_diff_v0.6.1_vs_v0.6.2_wasm": 4.53e-06,
+    "max_abs_diff_v0.6.1_vs_v0.6.2_js_fallback": 0.0,
+    "parity_vs_torch_v0.6.2_20_scenes": {
+      "wasm": {
+        "l1": 1.07e-06,
+        "flow": 1.19e-06
+      },
+      "js": {
+        "l1": 5.36e-07,
+        "flow": 5.96e-07
+      }
     }
   },
   "profile_v0.6_node": {
@@ -128,5 +176,20 @@
     "attention softmax and copies": 0.263,
     "gelu": 0.115,
     "im2col": 0.084
+  },
+  "profile_v0.6.1_node": {
+    "wasm matmul kernel": 0.569,
+    "wasm exp (gelu, softmax)": 0.095,
+    "conv im2col + transpose (JS)": 0.087,
+    "block residual adds (JS)": 0.048,
+    "activation copies in/out of wasm": 0.051,
+    "per-head copies (JS)": 0.027,
+    "layer norm (JS)": 0.003
+  },
+  "profile_v0.6.2_node": {
+    "wasm matmul kernel": 0.633,
+    "conv im2col (JS)": 0.105,
+    "wasm exp (gelu, softmax)": 0.089,
+    "activation copies in/out of wasm": 0.015
   }
 }
