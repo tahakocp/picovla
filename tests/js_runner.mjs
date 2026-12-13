@@ -1,10 +1,11 @@
 // Reads cases from stdin, replays them with web/sim.js (and web/model.js), prints JSON.
 import { readFileSync } from "node:fs";
 import { Env, render } from "../web/sim.js";
-import { loadModel, loadFlow, predict, tokenize } from "../web/model.js";
+import { loadModel, loadFlow, predict, tokenize, setBackend } from "../web/model.js";
 
 const input = JSON.parse(readFileSync(0, "utf8"));
-const out = { sim: [], model: [] };
+const backend = setBackend(input.backend || "wasm");
+const out = { sim: [], model: [], backend };
 for (const c of input.sim) {
   const env = new Env(c.blocks, c.tip, c.task);
   const succ = c.actions.map((a) => env.step(a));

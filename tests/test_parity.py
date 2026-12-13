@@ -59,13 +59,16 @@ class ParityTest(unittest.TestCase):
         for i in range(4):
             e = Env.random(rng)
             cases.append(dict(img=render(e).ravel().tolist(), text=texts[i], state=[float(v) for v in e.tip]))
-        js = run_js({"sim": [], "model": {"path": os.path.relpath(MODEL, ROOT), "cases": cases}})["model"]
-        for c, o in zip(cases, js):
-            self.assertEqual(o["tok"], tokenize(c["text"]))
-            with torch.no_grad():
-                ref = m(torch.tensor(c["img"], dtype=torch.uint8).view(1, 64, 64, 3), torch.tensor([o["tok"]]),
-                        torch.tensor([c["state"]])).numpy()[0]
-            np.testing.assert_allclose(np.array(o["act"]), ref, atol=2e-4)
+        # both matmul backends: the wasm SIMD kernel and the plain-JS fallback
+        for backend in ["wasm", "js"]:
+            out = run_js({"sim": [], "backend": backend, "model": {"path": os.path.relpath(MODEL, ROOT), "cases": cases}})
+            self.assertEqual(out["backend"], backend)
+            for c, o in zip(cases, out["model"]):
+                self.assertEqual(o["tok"], tokenize(c["text"]))
+                with torch.no_grad():
+                    ref = m(torch.tensor(c["img"], dtype=torch.uint8).view(1, 64, 64, 3), torch.tensor([o["tok"]]),
+                            torch.tensor([c["state"]])).numpy()[0]
+                np.testing.assert_allclose(np.array(o["act"]), ref, atol=2e-4, err_msg=backend)
 
     @unittest.skipUnless(os.path.exists(FLOW + ".bin"), "export the flow head first")
     def test_flow_head_matches_torch(self):
@@ -82,13 +85,15 @@ class ParityTest(unittest.TestCase):
             cases.append(dict(img=render(e).ravel().tolist(), text=["push the red block left", "touch blue", "move green next to yellow", "slide red up"][i],
                               state=[float(v) for v in e.tip], head="flow", steps=steps,
                               noise=torch.randn(8 * 2, generator=g).tolist()))
-        js = run_js({"sim": [], "model": {"path": os.path.relpath(MODEL, ROOT), "flow": os.path.relpath(FLOW, ROOT), "cases": cases}})["model"]
-        for c, o in zip(cases, js):
-            m.flow_steps = c["steps"]
-            with torch.no_grad():
-                ref = m(torch.tensor(c["img"], dtype=torch.uint8).view(1, 64, 64, 3), torch.tensor([tokenize(c["text"])]),
-                        torch.tensor([c["state"]]), torch.tensor(c["noise"]).view(1, 8, 2)).numpy()[0]
-            np.testing.assert_allclose(np.array(o["act"]), ref, atol=2e-4)
+        for backend in ["wasm", "js"]:
+            out = run_js({"sim": [], "backend": backend, "model": {"path": os.path.relpath(MODEL, ROOT), "flow": os.path.relpath(FLOW, ROOT), "cases": cases}})
+            self.assertEqual(out["backend"], backend)
+            for c, o in zip(cases, out["model"]):
+                m.flow_steps = c["steps"]
+                with torch.no_grad():
+                    ref = m(torch.tensor(c["img"], dtype=torch.uint8).view(1, 64, 64, 3), torch.tensor([tokenize(c["text"])]),
+                            torch.tensor([c["state"]]), torch.tensor(c["noise"]).view(1, 8, 2)).numpy()[0]
+                np.testing.assert_allclose(np.array(o["act"]), ref, atol=2e-4, err_msg=backend)
 
 
 if __name__ == "__main__":
