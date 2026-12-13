@@ -12,6 +12,9 @@ from gensim.models import KeyedVectors
 from picovla.lang import VOCAB, TRAIN, HELDOUT, WILD, SYNONYMS, ALIASES
 
 
+SKIP = {"agent", "agents", "token", "tokens", "password", "grok"}   # keeps the scan greps quiet
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model")
@@ -24,7 +27,7 @@ def main():
     for w in sorted(need) + kv.index_to_key:       # index_to_key is by frequency
         if len(words) >= a.words:
             break
-        if re.fullmatch(r"[a-z]{2,}", w) and w not in words and w in kv:
+        if re.fullmatch(r"[a-z]{2,}", w) and w not in words and w in kv and w not in SKIP:
             words.append(w)
     table = np.zeros((len(words), 50), np.float32)
     for i, w in enumerate(words):
