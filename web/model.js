@@ -1,5 +1,47 @@
 // The PicoVLA forward pass in plain JavaScript, no ML library.
 // Mirrors picovla/model.py; tests/test_parity.py compares the outputs.
+// Matmuls run in a small WASM SIMD kernel (web/matmul.wat) when the runtime has
+// SIMD; otherwise, or after setBackend("js"), the plain-JS loops below are used.
+import { matmulWasm } from "./matmul_wasm.js";
+
+// One wasm memory for all loaded models: weights are copied in once at load time
+// (rows zero-padded to a multiple of 4 floats), activations go above them per call.
+const wasm = (() => {
+  try {
+    const bytes = Uint8Array.from(atob(matmulWasm), (c) => c.charCodeAt(0));
+    if (!WebAssembly.validate(bytes)) return null;
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+    return { mm: exports.mm, mem: exports.mem, top: 16, at: new WeakMap() };
+  } catch {
+    return null;
+  }
+})();
+let useWasm = !!wasm;
+
+// "wasm" or "js"; returns the backend actually in use.
+export function setBackend(name) {
+  useWasm = name === "wasm" && !!wasm;
+  return backend();
+}
+export const backend = () => (useWasm ? "wasm" : "js");
+
+function wasmAlloc(bytes) {
+  const p = wasm.top, need = p + bytes - wasm.mem.buffer.byteLength;
+  if (need > 0) wasm.mem.grow(Math.ceil(need / 65536));
+  return p;
+}
+
+function wasmAddTensors(meta, W) {
+  if (!wasm) return;
+  for (const [k, t] of Object.entries(meta.tensors)) {
+    const rows = t.shape.length > 1 ? t.shape[0] : 1, n = W[k].length / rows, n4 = (n + 3) & ~3;
+    const p = wasmAlloc(rows * n4 * 4);
+    wasm.top = p + rows * n4 * 4;
+    const F = new Float32Array(wasm.mem.buffer);
+    for (let r = 0; r < rows; r++) F.set(W[k].subarray(r * n, (r + 1) * n), p / 4 + r * n4);
+    wasm.at.set(W[k], p);
+  }
+}
 
 async function loadTensors(base, fetchFn) {
   const meta = await (await fetchFn(base + ".json")).json();
@@ -10,6 +52,7 @@ async function loadTensors(base, fetchFn) {
     const n = t.shape.reduce((a, b) => a * b, 1);
     W[k] = all.subarray(t.offset, t.offset + n);
   }
+  wasmAddTensors(meta, W);
   return { meta, W };
 }
 
@@ -62,8 +105,26 @@ function conv(x, C, S, w, b, O, k, stride, pad) {
 }
 
 // x: T rows of n -> T rows of m, w is (m, n) like torch.nn.Linear.
-// Blocked 2 rows x 4 outputs: each loaded x and w value is used several times.
 function linear(x, T, n, w, b, m) {
+  const wp = useWasm && wasm.at.get(w), bp = useWasm && b && wasm.at.get(b);
+  if (wp && bp) return linearWasm(x, T, n, wp, bp, m);
+  return linearJs(x, T, n, w, b, m);
+}
+
+function linearWasm(x, T, n, wp, bp, m) {
+  const n4 = (n + 3) & ~3, xp = wasmAlloc(T * n4 * 4 + T * m * 4), yp = xp + T * n4 * 4;
+  const F = new Float32Array(wasm.mem.buffer);
+  if (n === n4) F.set(x.subarray(0, T * n), xp / 4);
+  else {
+    F.fill(0, xp / 4, yp / 4);
+    for (let t = 0; t < T; t++) F.set(x.subarray(t * n, (t + 1) * n), xp / 4 + t * n4);
+  }
+  wasm.mm(xp, T, n4, wp, bp, m, yp);
+  return F.slice(yp / 4, yp / 4 + T * m);
+}
+
+// Blocked 2 rows x 4 outputs: each loaded x and w value is used several times.
+function linearJs(x, T, n, w, b, m) {
   const y = new Float32Array(T * m);
   const m4 = m & ~3;
   let t = 0;

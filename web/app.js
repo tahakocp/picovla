@@ -1,5 +1,8 @@
 import { Env, render, MAX_STEPS, COLORS, DIRS } from "./sim.js";
-import { loadModel, loadFlow, predict, tokenize } from "./model.js";
+import { loadModel, loadFlow, predict, tokenize, setBackend, backend } from "./model.js";
+
+// ?js forces the plain-JS matmul, for comparing against the wasm kernel
+if (new URLSearchParams(location.search).has("js")) setBackend("js");
 
 const $ = (id) => document.getElementById(id);
 const cv = $("view"), ctx = cv.getContext("2d");
@@ -57,7 +60,7 @@ function status(extra = "") {
   env.task = t;
   const ok = t && env.success();
   const tok = model ? tokenize(model.meta, $("text").value).filter((i) => i > 0).map((i) => model.meta.vocab[i]).join(" ") : "";
-  $("status").innerHTML = `step ${env.t}/${MAX_STEPS}   inference ${lastMs.toFixed(0)} ms (${$("head").selectedOptions[0].text})\n` +
+  $("status").innerHTML = `step ${env.t}/${MAX_STEPS}   inference ${lastMs.toFixed(0)} ms (${$("head").selectedOptions[0].text}, ${backend()})\n` +
     `model reads: ${tok.replace(/<unk>/g, "?")}\n` +
     (t ? `task: ${t.kind} ${t.color}${t.arg ? " " + t.arg : ""}  ${ok ? '<span class="ok">done</span>' : ""}` : "task: (no colour in this scene)") +
     (extra ? "\n" + extra : "");
@@ -119,4 +122,4 @@ model = await loadModel("model");
 await loadFlow(model, "flow");
 $("text").value = `push the ${Object.keys(env.blocks)[0]} block left`;
 status("model loaded. Press Run.");
-window.__picovla = { get env() { return env; }, stepOnce, newScene, setHead: (v) => { $("head").value = v; plan = []; }, ready: true };
+window.__picovla = { get env() { return env; }, stepOnce, newScene, setHead: (v) => { $("head").value = v; plan = []; }, setBackend, ready: true };
